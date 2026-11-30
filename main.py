@@ -1,0 +1,692 @@
+"""main.py - KombatGL: The Pit (OpenGL 3.3 Core + 4 Ninjas + Spear + Audio + Neural AI).
+
+Press F5 in VS Code (or run `.venv\\Scripts\\python.exe main.py`).
+
+=== INTERACTIVE MENUS ===
+    Step 1: Choose Mode / AI Difficulty (Easy, Medium, Hard, 2P Versus, AI Spectate)
+    Step 2: Choose Fighter & Opponent (Scorpion, Sub-Zero, Reptile, Ermac!)
+    M or TAB = Reopen Menu anytime   |   0 = Mute / Unmute Audio & Music
+
+=== PLAYER 1 CONTROLS ===
+    A / D         = Walk Back / Forward      W / S      = Jump / Crouch
+    Left Shift    = Block                    F          = Jab (tap F,F for 2-Hit Combo!)
+    G             = Roundhouse Kick          S + G      = Low Sweep (beats standing block!)
+    R (or S + F)  = Rising Uppercut          H          = Elemental Orb (30 Meter)
+    E             = Ninja Signature Power! (25 Meter: Scorpion 'GET OVER HERE!' Spear Pull,
+                    Sub-Zero Ice Slide, Reptile Stealth Invisibility, Ermac Telekinetic Slam!)
+    T             = X-RAY BONE-BREAKER! (75 Meter - or during 'FINISH HIM!')
+
+=== TA VIVA & GRAPHICS DEBUG KEYS ===
+    B = Live Neural AI Bars  |  X = 3D Hitboxes  |  C = Free-Fly 3D Cam  |  V = 5 Shader Modes
+"""
+import math
+import os
+
+import glfw
+import glm
+from OpenGL import GL
+
+from ai_fighter import AIFighterController
+from arena import PitArena
+from audio import SoundManager
+from fighter import NINJA_ROSTER, CombatFXSystem, Fighter, FighterAssets, resolve_combat
+from gamepad import GamepadManager, merge_commands
+from glutils import Camera, Framebuffer, Shader, create_window, shader_path
+from hud import MENU_ITEMS, ArcadeHUD
+from make_resources import ensure_resources
+
+DEBUG_NAMES = [
+    "0: Full Lit Blinn-Phong + Specular Maps + Fog",
+    "1: Wireframe (GL_LINE)",
+    "2: World-Space Surface Normals",
+    "3: Specular Map & Highlights Only",
+    "4: Linearized Depth Buffer",
+]
+
+debug_mode = 0
+show_hitboxes = False
+show_ai_brain = False
+free_cam_enabled = False
+
+# UI Screen State: "MODE_MENU" -> "CHAR_SELECT" -> "IN_MATCH"
+ui_screen = "MODE_MENU"
+menu_index = 1                  # Default: 1P VS AI - MEDIUM (BALANCED)
+char_slot = 1                   # 1 = Picking P1 Ninja, 2 = Picking P2 Ninja
+p1_char_idx = 0                 # Default: SCORPION
+p2_char_idx = 1                 # Default: SUB-ZERO
+has_started_once = False
+game_mode = "AI_MEDIUM"
+
+ui_confirm_pressed = False
+ui_back_pressed = False
+
+free_cam = Camera(position=glm.vec3(0.0, 2.4, 8.8), yaw=-90.0, pitch=-8.0)
+mouse_clicked = False
+pressed_this_frame = set()
+sound: SoundManager | None = None
+
+
+def key_callback(window, key, scancode, action, mods):
+    global debug_mode, show_hitboxes, show_ai_brain, free_cam_enabled
+    global ui_screen, menu_index, char_slot, p1_char_idx, p2_char_idx
+    global ui_confirm_pressed, ui_back_pressed
+
+    if action == glfw.PRESS:
+        pressed_this_frame.add(key)
+    if action != glfw.PRESS:
+        return
+
+    # Global Audio Mute/Unmute ('0' key)
+    if key == glfw.KEY_0 and sound is not None:
+        sound.toggle_mute()
+        return
+
+    # --- Screen 1: Mode & Difficulty Menu ---
+    if ui_screen == "MODE_MENU":
+        if key == glfw.KEY_ESCAPE:
+            if has_started_once:
+                ui_screen = "IN_MATCH"
+            else:
+                glfw.set_window_should_close(window, True)
+        elif key == glfw.KEY_TAB and has_started_once:
+            ui_screen = "IN_MATCH"
+        elif key in (glfw.KEY_UP, glfw.KEY_W):
+            menu_index = (menu_index - 1) % len(MENU_ITEMS)
+            if sound:
+                sound.play("menu_move")
+        elif key in (glfw.KEY_DOWN, glfw.KEY_S):
+            menu_index = (menu_index + 1) % len(MENU_ITEMS)
+            if sound:
+                sound.play("menu_move")
+        elif key in (glfw.KEY_ENTER, glfw.KEY_KP_ENTER, glfw.KEY_SPACE):
+            ui_confirm_pressed = True
+        return
+
+    # --- Screen 2: 4-Ninja Character Select ---
+    if ui_screen == "CHAR_SELECT":
+        if key in (glfw.KEY_ESCAPE, glfw.KEY_BACKSPACE):
+            ui_back_pressed = True
+        elif key in (glfw.KEY_LEFT, glfw.KEY_A):
+            if char_slot == 1:
+                p1_char_idx = (p1_char_idx - 1) % len(NINJA_ROSTER)
+            else:
+                p2_char_idx = (p2_char_idx - 1) % len(NINJA_ROSTER)
+            if sound:
+                sound.play("menu_move")
+        elif key in (glfw.KEY_RIGHT, glfw.KEY_D):
+            if char_slot == 1:
+                p1_char_idx = (p1_char_idx + 1) % len(NINJA_ROSTER)
+            else:
+                p2_char_idx = (p2_char_idx + 1) % len(NINJA_ROSTER)
+            if sound:
+                sound.play("menu_move")
+        elif key in (glfw.KEY_ENTER, glfw.KEY_KP_ENTER, glfw.KEY_SPACE):
+            ui_confirm_pressed = True
+        return
+
+    # --- Screen 3: Active Match Hotkeys ---
+    if key in (glfw.KEY_M, glfw.KEY_TAB, glfw.KEY_ESCAPE):
+        if free_cam_enabled:
+            free_cam_enabled = False
+            glfw.set_input_mode(window, glfw.CURSOR, glfw.CURSOR_NORMAL)
+        ui_screen = "MODE_MENU"
+        if sound:
+            sound.play("menu_move")
+    elif key == glfw.KEY_B:
+        show_ai_brain = not show_ai_brain
+    elif key == glfw.KEY_V:
+        debug_mode = (debug_mode + 1) % len(DEBUG_NAMES)
+        print(f"[Shader Mode] {DEBUG_NAMES[debug_mode]}")
+    elif key == glfw.KEY_X:
+        show_hitboxes = not show_hitboxes
+    elif key == glfw.KEY_C:
+        free_cam_enabled = not free_cam_enabled
+        glfw.set_input_mode(
+            window, glfw.CURSOR,
+            glfw.CURSOR_DISABLED if free_cam_enabled else glfw.CURSOR_NORMAL
+        )
+
+
+def mouse_button_callback(window, button, action, mods):
+    global mouse_clicked
+    if button == glfw.MOUSE_BUTTON_LEFT and action == glfw.PRESS:
+        mouse_clicked = True
+
+
+def read_p1_human(window) -> dict:
+    if free_cam_enabled or ui_screen != "IN_MATCH":
+        return {}
+    return {
+        "left": glfw.get_key(window, glfw.KEY_A) == glfw.PRESS,
+        "right": glfw.get_key(window, glfw.KEY_D) == glfw.PRESS,
+        "up": glfw.KEY_W in pressed_this_frame,
+        "down": glfw.get_key(window, glfw.KEY_S) == glfw.PRESS,
+        "block": glfw.get_key(window, glfw.KEY_LEFT_SHIFT) == glfw.PRESS,
+        "punch": glfw.KEY_F in pressed_this_frame,
+        "kick": glfw.KEY_G in pressed_this_frame,
+        "uppercut": glfw.KEY_R in pressed_this_frame,
+        "special": glfw.KEY_H in pressed_this_frame,
+        "signature": glfw.KEY_E in pressed_this_frame,
+        "xray": glfw.KEY_T in pressed_this_frame,
+    }
+
+
+def read_p2_human(window) -> dict:
+    if free_cam_enabled or ui_screen != "IN_MATCH":
+        return {}
+    return {
+        "left": glfw.get_key(window, glfw.KEY_LEFT) == glfw.PRESS,
+        "right": glfw.get_key(window, glfw.KEY_RIGHT) == glfw.PRESS,
+        "up": glfw.KEY_UP in pressed_this_frame,
+        "down": glfw.get_key(window, glfw.KEY_DOWN) == glfw.PRESS,
+        "block": glfw.get_key(window, glfw.KEY_RIGHT_SHIFT) == glfw.PRESS,
+        "punch": glfw.KEY_J in pressed_this_frame,
+        "kick": glfw.KEY_K in pressed_this_frame,
+        "uppercut": glfw.KEY_U in pressed_this_frame,
+        "special": glfw.KEY_I in pressed_this_frame,
+        "signature": glfw.KEY_L in pressed_this_frame,
+        "xray": glfw.KEY_O in pressed_this_frame,
+    }
+
+
+def main():
+    global ui_screen, menu_index, char_slot, p1_char_idx, p2_char_idx
+    global has_started_once, game_mode, ui_confirm_pressed, ui_back_pressed, mouse_clicked, sound, show_ai_brain
+
+    ensure_resources()
+    sound = SoundManager(enabled=True)
+    sound.start_bgm()
+
+    window = create_window(1280, 720, "KombatGL : The Pit (OpenGL 3.3 Core)")
+    glfw.set_key_callback(window, key_callback)
+    glfw.set_mouse_button_callback(window, mouse_button_callback)
+    GL.glEnable(GL.GL_DEPTH_TEST)
+
+    phong = Shader(shader_path("phong_mk.vs"), shader_path("phong_mk.fs"))
+    sky_shader = Shader(shader_path("skybox.vs"), shader_path("skybox.fs"))
+    post_shader = Shader(shader_path("post_fbo.vs"), shader_path("post_fbo.fs"))
+    hud_shader = Shader(shader_path("hud.vs"), shader_path("hud.fs"))
+
+    phong.use()
+    phong.set_int("diffuseMap", 0)
+    phong.set_int("specularMap", 1)
+    sky_shader.use()
+    sky_shader.set_int("skybox", 0)
+    post_shader.use()
+    post_shader.set_int("screenTexture", 0)
+
+    arena = PitArena()
+    assets = FighterAssets()
+    fx = CombatFXSystem()
+    hud = ArcadeHUD(hud_shader)
+    pads = GamepadManager()
+
+    p1 = Fighter(1, "SCORPION", "scorpion", start_x=-2.2, facing=1)
+    p2 = Fighter(2, "SUB-ZERO", "subzero", start_x=2.2, facing=-1)
+    p1._update_joint_matrices()
+    p2._update_joint_matrices()
+
+    ai_p2 = AIFighterController("MEDIUM", seed=101)
+    ai_p1 = AIFighterController("HARD", seed=202)
+
+    w, h = glfw.get_framebuffer_size(window)
+    fbo = Framebuffer(w, h)
+
+    cam_focus = glm.vec3(0.0, 1.25, 0.0)
+    cam_pos = glm.vec3(0.0, 1.95, 6.8)
+    prev_cursor = glfw.get_cursor_pos(window)
+
+    hit_stop = 0.0
+    shake_timer = 0.0
+    hit_flash = 0.0
+    xray_timer = 0.0
+
+    round_num = 1
+    round_timer = 99.0
+    round_state = "INTRO"
+    round_state_timer = 0.0
+    fatality_scored = False
+    callout_text = ""
+    callout_timer = 0.0
+
+    def apply_roster_preview():
+        r1 = NINJA_ROSTER[p1_char_idx]
+        r2 = NINJA_ROSTER[p2_char_idx]
+        # Differentiate name slightly if mirror match!
+        n2 = r2["name"] + (" II" if p1_char_idx == p2_char_idx else "")
+        p1.set_archetype(r1["archetype"], custom_name=r1["name"])
+        p2.set_archetype(r2["archetype"], custom_name=n2)
+
+    def start_new_match(chosen_mode: str):
+        nonlocal round_num, round_timer, round_state, round_state_timer, fatality_scored, xray_timer
+        apply_roster_preview()
+        if chosen_mode.startswith("AI_"):
+            ai_p2.set_difficulty(chosen_mode.split("_")[1])
+        elif chosen_mode == "SPECTATE":
+            ai_p2.set_difficulty("HARD")
+            ai_p1.set_difficulty("HARD")
+        p1.wins = 0
+        p2.wins = 0
+        round_num = 1
+        round_timer = 99.0
+        round_state = "INTRO"
+        round_state_timer = 0.0
+        fatality_scored = False
+        xray_timer = 0.0
+        p1.reset_for_round()
+        p2.reset_for_round()
+        ai_p2.reset_habits()
+        ai_p1.reset_habits()
+        fx.clear()
+        sound.play("gong_fight")
+        return chosen_mode
+
+    if os.environ.get("KOMBAT_SKIP_MENU", "") == "1":
+        ui_screen = "IN_MATCH"
+        has_started_once = True
+
+    last_time = glfw.get_time()
+    max_frames = int(os.environ.get("KOMBAT_TEST_FRAMES", "0") or 0)
+    frames = 0
+
+    while not glfw.window_should_close(window):
+        now = glfw.get_time()
+        raw_dt = min(now - last_time, 0.05)
+        last_time = now
+
+        pads.poll()
+        pad_ev = pads.menu_events(include_slot_1=(ui_screen == "CHAR_SELECT" and char_slot == 2))
+
+        fb_w, fb_h = glfw.get_framebuffer_size(window)
+        win_w, win_h = glfw.get_window_size(window)
+        mx, my = glfw.get_cursor_pos(window)
+        dx_m, dy_m = mx - prev_cursor[0], prev_cursor[1] - my
+        prev_cursor = (mx, my)
+        ui_mx = mx * (fb_w / max(win_w, 1))
+        ui_my = my * (fb_h / max(win_h, 1))
+
+        # --- Screen 1: Mode & Difficulty Menu ---
+        if ui_screen == "MODE_MENU":
+            if pad_ev["up"]:
+                menu_index = (menu_index - 1) % len(MENU_ITEMS)
+                sound.play("menu_move")
+            elif pad_ev["down"]:
+                menu_index = (menu_index + 1) % len(MENU_ITEMS)
+                sound.play("menu_move")
+            if pad_ev["confirm"]:
+                ui_confirm_pressed = True
+            elif pad_ev["back"] and has_started_once:
+                ui_screen = "IN_MATCH"
+
+            hovered = hud.hit_test_menu(ui_mx, ui_my)
+            if hovered is not None and (abs(dx_m) > 0.5 or abs(dy_m) > 0.5):
+                if hovered != menu_index:
+                    menu_index = hovered
+                    sound.play("menu_move")
+            if mouse_clicked and hovered is not None:
+                menu_index = hovered
+                ui_confirm_pressed = True
+
+            if ui_confirm_pressed:
+                ui_confirm_pressed = False
+                game_mode = MENU_ITEMS[menu_index][0]
+                char_slot = 1
+                ui_screen = "CHAR_SELECT"
+                p1.reset_for_round()
+                p2.reset_for_round()
+                apply_roster_preview()
+                sound.play("menu_select")
+
+            p1.anim_clock += raw_dt
+            p2.anim_clock += raw_dt
+            p1._update_joint_matrices()
+            p2._update_joint_matrices()
+
+        # --- Screen 2: Interactive 4-Ninja Character Select ---
+        elif ui_screen == "CHAR_SELECT":
+            if pad_ev["left"]:
+                if char_slot == 1:
+                    p1_char_idx = (p1_char_idx - 1) % len(NINJA_ROSTER)
+                else:
+                    p2_char_idx = (p2_char_idx - 1) % len(NINJA_ROSTER)
+                sound.play("menu_move")
+            elif pad_ev["right"]:
+                if char_slot == 1:
+                    p1_char_idx = (p1_char_idx + 1) % len(NINJA_ROSTER)
+                else:
+                    p2_char_idx = (p2_char_idx + 1) % len(NINJA_ROSTER)
+                sound.play("menu_move")
+            if pad_ev["confirm"]:
+                ui_confirm_pressed = True
+            if pad_ev["back"]:
+                ui_back_pressed = True
+
+            hovered_c = hud.hit_test_char(ui_mx, ui_my)
+            if hovered_c is not None and (abs(dx_m) > 0.5 or abs(dy_m) > 0.5):
+                cur = p1_char_idx if char_slot == 1 else p2_char_idx
+                if hovered_c != cur:
+                    if char_slot == 1:
+                        p1_char_idx = hovered_c
+                    else:
+                        p2_char_idx = hovered_c
+                    sound.play("menu_move")
+
+            if mouse_clicked and hovered_c is not None:
+                if char_slot == 1:
+                    p1_char_idx = hovered_c
+                else:
+                    p2_char_idx = hovered_c
+                ui_confirm_pressed = True
+
+            apply_roster_preview()
+
+            if ui_back_pressed:
+                ui_back_pressed = False
+                sound.play("menu_move")
+                if char_slot == 2:
+                    char_slot = 1
+                else:
+                    ui_screen = "MODE_MENU"
+
+            if ui_confirm_pressed:
+                ui_confirm_pressed = False
+                if char_slot == 1:
+                    char_slot = 2
+                    sound.play("menu_select")
+                else:
+                    game_mode = start_new_match(game_mode)
+                    has_started_once = True
+                    ui_screen = "IN_MATCH"
+
+            p1.anim_clock += raw_dt
+            p2.anim_clock += raw_dt
+            p1._update_joint_matrices()
+            p2._update_joint_matrices()
+
+        # --- Screen 3: Active Match Simulation ---
+        else:
+            if pad_ev["toggle_menu"]:
+                ui_screen = "MODE_MENU"
+                sound.play("menu_move")
+            if pad_ev["toggle_brain"]:
+                show_ai_brain = not show_ai_brain
+
+            if glfw.KEY_BACKSPACE in pressed_this_frame:
+                game_mode = start_new_match(game_mode)
+
+            if callout_timer > 0.0:
+                callout_timer = max(0.0, callout_timer - raw_dt)
+                if callout_timer <= 0.0:
+                    callout_text = ""
+
+            if hit_stop > 0.0:
+                hit_stop = max(0.0, hit_stop - raw_dt)
+                sim_dt = 0.0
+            elif xray_timer > 0.0:
+                xray_timer = max(0.0, xray_timer - raw_dt)
+                sim_dt = raw_dt * 0.28
+            else:
+                sim_dt = raw_dt
+
+            shake_timer = max(0.0, shake_timer - raw_dt * 1.8)
+            hit_flash = max(0.0, hit_flash - raw_dt * 3.2)
+
+            if sim_dt > 0.0:
+                sfx_events: list[str] = []
+                callouts: list[str] = []
+
+                round_state_timer += sim_dt
+                can_act = round_state in ("FIGHT", "FINISH_HIM")
+
+                if round_state == "INTRO" and round_state_timer >= 1.65:
+                    round_state = "FIGHT"
+                    round_state_timer = 0.0
+                    sound.play("gong_fight")
+
+                if round_state == "FIGHT":
+                    round_timer = max(0.0, round_timer - sim_dt)
+
+                if can_act:
+                    c1 = (
+                        ai_p1.decide_commands(sim_dt, p1, p2, fx.projectiles)
+                        if game_mode == "SPECTATE"
+                        else merge_commands(read_p1_human(window), pads.fighter_commands(0))
+                    )
+                    c2 = (
+                        merge_commands(read_p2_human(window), pads.fighter_commands(1))
+                        if game_mode == "PVP"
+                        else ai_p2.decide_commands(sim_dt, p2, p1, fx.projectiles)
+                    )
+                else:
+                    c1, c2 = {}, {}
+
+                p1.apply_commands(c1, can_fight=can_act, sfx_out=sfx_events)
+                p2.apply_commands(c2, can_fight=can_act, sfx_out=sfx_events)
+                p1.update(sim_dt, p2, fx, sfx_out=sfx_events, callout_out=callouts)
+                p2.update(sim_dt, p1, fx, sfx_out=sfx_events, callout_out=callouts)
+                fx.update(sim_dt, sfx_out=sfx_events, callout_out=callouts)
+
+                ev = resolve_combat(p1, p2, fx, finish_him_window=(round_state == "FINISH_HIM"), sfx_out=sfx_events)
+                hit_stop = max(hit_stop, ev["hit_stop"])
+                shake_timer = max(shake_timer, ev["shake"])
+                hit_flash = max(hit_flash, ev["flash"])
+                if ev["xray_trigger"]:
+                    xray_timer = 1.25
+                if ev["finisher_landed"]:
+                    fatality_scored = True
+
+                # Play unique sound effects triggered this frame (deduplicated per frame)
+                for snd_name in dict.fromkeys(sfx_events):
+                    sound.play(snd_name)
+
+                if callouts:
+                    callout_text = callouts[-1]
+                    callout_timer = 1.35
+
+                # Round & Finish-Him Flow
+                if round_state == "FIGHT" and (p1.hp <= 0.0 or p2.hp <= 0.0 or round_timer <= 0.0):
+                    winner = p1 if p1.hp >= p2.hp else p2
+                    loser = p2 if winner is p1 else p1
+                    winner.wins += 1
+                    if winner.wins >= 2 and round_timer > 0.0 and not loser.pit_falling:
+                        round_state = "FINISH_HIM"
+                        round_state_timer = 0.0
+                        fatality_scored = False
+                        loser.hp = 1.0
+                        loser.state = "DIZZY"
+                        loser.state_time = 0.0
+                        loser.vx = 0.0
+                        winner.meter = 100.0
+                        sound.play("finish_him")
+                    else:
+                        if round_timer > 0.0:
+                            loser.hp = 0.0
+                            loser.state = "KO"
+                        winner.state = "VICTORY"
+                        round_state = "ROUND_OVER"
+                        round_state_timer = 0.0
+                        sound.play("gong_fight")
+
+                elif round_state == "FINISH_HIM":
+                    loser = p2 if p1.wins >= 2 else p1
+                    winner = p1 if loser is p2 else p2
+                    if loser.state == "KO" or round_state_timer > 4.8:
+                        loser.hp = 0.0
+                        loser.state = "KO"
+                        winner.state = "VICTORY"
+                        round_state = "ROUND_OVER"
+                        round_state_timer = 0.0
+                        sound.play("gong_fight")
+
+                elif round_state == "ROUND_OVER":
+                    wait_dur = 3.6 if (p1.pit_falling or p2.pit_falling) else 2.5
+                    if round_state_timer >= wait_dur:
+                        if p1.wins >= 2 or p2.wins >= 2:
+                            if game_mode == "SPECTATE":
+                                start_new_match("SPECTATE")
+                            else:
+                                start_new_match(game_mode)
+                                ui_screen = "MODE_MENU"
+                        else:
+                            round_num += 1
+                            round_timer = 99.0
+                            round_state = "INTRO"
+                            round_state_timer = 0.0
+                            p1.reset_for_round()
+                            p2.reset_for_round()
+                            fx.clear()
+                            sound.play("gong_fight")
+
+        mouse_clicked = False
+        ui_confirm_pressed = False
+        ui_back_pressed = False
+        pressed_this_frame.clear()
+        pads.commit_frame()
+
+        # --- Camera Update ---
+        in_menus = (ui_screen != "IN_MATCH")
+        if free_cam_enabled and not in_menus:
+            free_cam.process_mouse(dx_m, dy_m)
+            spd = free_cam.movement_speed * raw_dt * (2.0 if glfw.get_key(window, glfw.KEY_LEFT_SHIFT) == glfw.PRESS else 1.0)
+            if glfw.get_key(window, glfw.KEY_W) == glfw.PRESS:
+                free_cam.position += free_cam.front * spd
+            if glfw.get_key(window, glfw.KEY_S) == glfw.PRESS:
+                free_cam.position -= free_cam.front * spd
+            if glfw.get_key(window, glfw.KEY_A) == glfw.PRESS:
+                free_cam.position -= free_cam.right * spd
+            if glfw.get_key(window, glfw.KEY_D) == glfw.PRESS:
+                free_cam.position += free_cam.right * spd
+            if glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS:
+                free_cam.position.y += spd
+            if glfw.get_key(window, glfw.KEY_LEFT_CONTROL) == glfw.PRESS:
+                free_cam.position.y -= spd
+            active_cam_pos = free_cam.position
+            view = free_cam.get_view_matrix()
+        else:
+            falling = p1 if p1.pit_falling else (p2 if p2.pit_falling else None)
+            if ui_screen == "CHAR_SELECT":
+                # Frame both 3D ninjas clearly right between the top header & bottom fighter cards!
+                target_focus = glm.vec3(0.0, 1.05, -0.2)
+                desired_pos = glm.vec3(0.0, 1.72, 5.9)
+            elif ui_screen == "MODE_MENU":
+                sway = 0.45 * math.sin(now * 0.45)
+                target_focus = glm.vec3(0.0, 1.30, -0.2)
+                desired_pos = glm.vec3(sway, 1.95, 6.6)
+            elif falling is not None:
+                target_focus = glm.vec3(falling.x, max(falling.y + 0.6, PitArena.PIT_FLOOR_Y + 1.4), 0.0)
+                desired_pos = glm.vec3(falling.x * 0.7, max(falling.y + 2.4, PitArena.PIT_FLOOR_Y + 3.2), 6.2)
+            else:
+                mid_x = 0.5 * (p1.x + p2.x)
+                mid_y = 1.15 + 0.35 * max(p1.y, p2.y)
+                sep = abs(p1.x - p2.x)
+                dist_z = max(5.2, min(8.6, 4.3 + sep * 0.48))
+                if xray_timer > 0.0:
+                    dist_z *= 0.74
+                target_focus = glm.vec3(mid_x, mid_y, -0.2)
+                desired_pos = glm.vec3(mid_x, mid_y + 0.65, dist_z)
+
+            lerp = min(1.0, raw_dt * 7.5)
+            cam_focus = cam_focus + (target_focus - cam_focus) * lerp
+            cam_pos = cam_pos + (desired_pos - cam_pos) * lerp
+
+            shake_off = glm.vec3(0.0)
+            if shake_timer > 0.0 and not in_menus:
+                shake_off.x = math.sin(now * 58.0) * shake_timer * 0.25
+                shake_off.y = math.cos(now * 67.0) * shake_timer * 0.20
+
+            active_cam_pos = cam_pos + shake_off
+            view = glm.lookAt(active_cam_pos, cam_focus + shake_off * 0.5, glm.vec3(0.0, 1.0, 0.0))
+
+        if fb_w > 0 and fb_h > 0:
+            fbo.resize(fb_w, fb_h)
+        proj = glm.perspective(glm.radians(45.0), max(fb_w, 1) / max(fb_h, 1), 0.1, 90.0)
+        finish_him_fx = (round_state == "FINISH_HIM") and not in_menus
+
+        # --- Pass 1: 3D World into FBO ---
+        fbo.bind()
+        GL.glClearColor(0.04, 0.04, 0.09, 1.0)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+
+        if debug_mode == 1:
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_LINE)
+
+        phong.use()
+        phong.set_mat4("view", view)
+        phong.set_mat4("projection", proj)
+        phong.set_vec3("viewPos", active_cam_pos)
+        phong.set_int("debugMode", debug_mode)
+
+        arena.setup_lights(phong, now, extra_lights=fx.active_point_lights(), finish_him=finish_him_fx)
+        arena.draw(phong, now)
+
+        is_xray = (xray_timer > 0.0) and (debug_mode == 0) and not in_menus
+        p1.draw(phong, assets, xray_active=is_xray)
+        p2.draw(phong, assets, xray_active=is_xray)
+        fx.draw(phong, assets)
+
+        if debug_mode == 1:
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+
+        if show_hitboxes and not in_menus:
+            p1.draw_debug_hitboxes(phong, assets)
+            p2.draw_debug_hitboxes(phong, assets)
+            phong.set_int("debugMode", debug_mode)
+
+        if debug_mode == 0:
+            arena.draw_skybox(sky_shader, view, proj, finish_him=finish_him_fx)
+
+        # --- Pass 2: FBO Post-Processing ---
+        low_hp = 1.0 if (not in_menus and min(p1.hp, p2.hp) < 25.0 and round_state == "FIGHT") else 0.0
+        post_shader.use()
+        post_shader.set_float("time", now)
+        post_shader.set_float("lowHpPulse", low_hp)
+        post_shader.set_float("hitFlash", min(1.0, hit_flash) if not in_menus else 0.0)
+        post_shader.set_float("xrayMode", 1.0 if is_xray else 0.0)
+        post_shader.set_float("finishHimTint", 1.0 if finish_him_fx else 0.0)
+        fbo.unbind_and_draw(post_shader)
+
+        # --- Pass 3: 2D Orthographic UI ---
+        if ui_screen == "MODE_MENU":
+            hud.draw_menu_overlay(fb_w, fb_h, menu_index, has_started_once, sound.muted, now, pad_status=pads.status_label)
+        elif ui_screen == "CHAR_SELECT":
+            hud.draw_char_select_overlay(fb_w, fb_h, char_slot, p1_char_idx, p2_char_idx, now)
+        else:
+            banner_txt, banner_sub, banner_col = "", "", (1.0, 0.82, 0.20, 1.0)
+            if round_state == "INTRO":
+                if round_state_timer < 0.95:
+                    banner_txt = f"ROUND {round_num}"
+                else:
+                    banner_txt = "FIGHT!"
+                    banner_col = (1.0, 0.30, 0.18, 1.0)
+            elif round_state == "FINISH_HIM":
+                banner_txt = "FINISH HIM!"
+                banner_sub = "PRESS [R] UPPERCUT OR [T] X-RAY FOR PIT FATALITY!"
+                banner_col = (1.0, 0.16, 0.16, 1.0)
+            elif round_state == "ROUND_OVER":
+                win_f = p1 if p1.wins > p2.wins or p2.hp <= 0.0 else p2
+                if fatality_scored:
+                    banner_txt = "PIT FATALITY!"
+                    banner_sub = f"{win_f.name} WINS THE MATCH!"
+                    banner_col = (1.0, 0.14, 0.14, 1.0)
+                else:
+                    banner_txt = f"{win_f.name} WINS!"
+
+            hud.draw_combat_hud(
+                fb_w, fb_h, p1, p2, round_num, round_timer,
+                banner_txt, banner_sub, banner_col, callout_text,
+                game_mode, ai_p2, show_ai_brain, sound.muted, now,
+            )
+
+        glfw.swap_buffers(window)
+        glfw.poll_events()
+
+        frames += 1
+        if max_frames and frames >= max_frames:
+            break
+
+    sound.shutdown()
+    glfw.terminate()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,13 @@
+# Python virtual environment & bytecode
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDE / OS clutter
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Large / copyrighted local background music (game falls back to procedural mk_bgm.wav)
+resources/audio/youtube_bgm.wav
