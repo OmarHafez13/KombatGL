@@ -20,10 +20,16 @@ from OpenGL import GL
 from arena import PitArena
 from glutils import (
     load_texture,
+    make_bevel_box_mesh,
     make_cone_mesh,
+    make_cranium_mesh,
     make_cube_mesh,
+    make_curved_plate_mesh,
     make_cylinder_mesh,
+    make_limb_mesh,
     make_sphere_mesh,
+    make_torso_mesh,
+    merge_transformed_meshes,
     texture_path,
 )
 
@@ -164,11 +170,307 @@ MOVES = {
 class FighterAssets:
     def __init__(self):
         self.cube = make_cube_mesh()
-        self.cylinder = make_cylinder_mesh(segments=16)
-        self.sphere = make_sphere_mesh(rings=12, sectors=16)
-        self.cone = make_cone_mesh(segments=12)
+        self.bevel_box = make_bevel_box_mesh(bevel=0.15, subdiv=5)
+        self.cylinder = make_cylinder_mesh(segments=22)
+        self.sphere = make_sphere_mesh(rings=16, sectors=24)
+        self.cone = make_cone_mesh(segments=18)
+
+        # Sculpted anatomical & curved armor primitives
+        self.torso_mesh = make_torso_mesh(sectors=28)
+        self.cranium_mesh = make_cranium_mesh(sectors=28)
+        self.bicep_mesh = make_limb_mesh("bicep", sectors=24)
+        self.forearm_mesh = make_limb_mesh("forearm", sectors=24)
+        self.thigh_mesh = make_limb_mesh("thigh", sectors=24)
+        self.calf_mesh = make_limb_mesh("calf", sectors=24)
+        self.mask_plate = make_curved_plate_mesh(
+            arc_deg=148.0, thickness=0.09, top_taper=0.92, bot_taper=0.72, crown=0.08
+        )
+        self.armor_plate = make_curved_plate_mesh(
+            arc_deg=132.0, thickness=0.08, top_taper=0.94, bot_taper=0.80, crown=0.05
+        )
+
+        # 512px procedural material textures (diffuse + specular maps)
         self.armor_diff = load_texture(texture_path("ninja_armor_diffuse.png"))
         self.armor_spec = load_texture(texture_path("ninja_armor_specular.png"))
+        self.cloth_diff = load_texture(texture_path("ninja_cloth_diffuse.png"))
+        self.cloth_spec = load_texture(texture_path("ninja_cloth_specular.png"))
+        self.skin_diff = load_texture(texture_path("ninja_skin_diffuse.png"))
+        self.skin_spec = load_texture(texture_path("ninja_skin_specular.png"))
+        self.reptile_diff = load_texture(texture_path("reptile_skin_diffuse.png"))
+        self.reptile_spec = load_texture(texture_path("reptile_skin_specular.png"))
+        self.metal_diff = load_texture(texture_path("dark_metal_diffuse.png"))
+        self.metal_spec = load_texture(texture_path("dark_metal_specular.png"))
+
+        # Cached merged GPU VAOs per (archetype, hand_open) for ultra-fast 60+ FPS rendering
+        self._rig_cache: dict[tuple, list[dict]] = {}
+        self._xray_batches: list[tuple[str, object]] | None = None
+
+    @staticmethod
+    def _local_mat(offset, scale, rot_x=0.0, rot_y=0.0, rot_z=0.0):
+        m = glm.translate(glm.mat4(1.0), glm.vec3(*offset))
+        if rot_y != 0.0:
+            m = glm.rotate(m, math.radians(rot_y), glm.vec3(0.0, 1.0, 0.0))
+        if rot_x != 0.0:
+            m = glm.rotate(m, math.radians(rot_x), glm.vec3(1.0, 0.0, 0.0))
+        if rot_z != 0.0:
+            m = glm.rotate(m, math.radians(rot_z), glm.vec3(0.0, 0.0, 1.0))
+        return glm.scale(m, glm.vec3(*scale))
+
+    def get_xray_batches(self):
+        if self._xray_batches is not None:
+            return self._xray_batches
+        groups: dict[str, list] = {}
+
+        def add_bone(jname, mesh, offset, scale, rot_x=0.0, rot_y=0.0, rot_z=0.0):
+            groups.setdefault(jname, []).append((mesh, self._local_mat(offset, scale, rot_x, rot_y, rot_z)))
+
+        add_bone("head", self.cranium_mesh, (0.015, 0.145, 0.0), (0.195, 0.215, 0.178))
+        add_bone("head", self.bevel_box, (0.082, 0.115, 0.0), (0.075, 0.048, 0.135))
+        add_bone("head", self.bevel_box, (0.072, 0.048, 0.0), (0.098, 0.062, 0.108))
+        add_bone("torso", self.cylinder, (-0.03, 0.28, 0.0), (0.052, 0.58, 0.052))
+        add_bone("torso", self.bevel_box, (0.085, 0.34, 0.0), (0.028, 0.22, 0.048))
+        for side in (1.0, -1.0):
+            add_bone("torso", self.cylinder, (0.03, 0.465, side * 0.12), (0.028, 0.22, 0.028), rot_x=90.0, rot_z=-10.0)
+        for ry, rw in ((0.20, 0.25), (0.27, 0.29), (0.34, 0.31), (0.41, 0.28)):
+            add_bone("torso", self.armor_plate, (0.01, ry, 0.0), (0.21, 0.028, rw))
+        add_bone("pelvis", self.bevel_box, (0.0, 0.01, 0.0), (0.15, 0.11, 0.27))
+        for pfx in ("l_", "r_"):
+            add_bone(f"{pfx}ua", self.cylinder, (0.14, 0.0, 0.0), (0.046, 0.26, 0.046), rot_z=90.0)
+            add_bone(f"{pfx}fa", self.cylinder, (0.13, 0.014, 0.0), (0.030, 0.24, 0.030), rot_z=90.0)
+            add_bone(f"{pfx}fa", self.cylinder, (0.13, -0.014, 0.0), (0.028, 0.24, 0.028), rot_z=90.0)
+            add_bone(f"{pfx}fi", self.bevel_box, (0.045, 0.0, 0.0), (0.065, 0.024, 0.065))
+            add_bone(f"{pfx}th", self.cylinder, (0.0, -0.20, 0.0), (0.056, 0.38, 0.056))
+            add_bone(f"{pfx}shn", self.sphere, (0.045, 0.01, 0.0), (0.048, 0.052, 0.048))
+            add_bone(f"{pfx}shn", self.cylinder, (0.008, -0.20, 0.0), (0.042, 0.37, 0.042))
+            add_bone(f"{pfx}shn", self.cylinder, (-0.015, -0.20, 0.018), (0.026, 0.36, 0.026))
+            add_bone(f"{pfx}bt", self.bevel_box, (0.045, 0.0, 0.0), (0.18, 0.032, 0.075))
+
+        self._xray_batches = [(jn, merge_transformed_meshes(items)) for jn, items in groups.items()]
+        return self._xray_batches
+
+    def get_compiled_rig(self, fighter, hand_open_flag: int):
+        key = (fighter.archetype, fighter.armor_color, fighter.suit_color, hand_open_flag)
+        cached = self._rig_cache.get(key)
+        if cached is not None:
+            return cached
+
+        arch = fighter.archetype
+        is_reptile = arch == "reptile"
+        is_scorpion = arch == "scorpion"
+        is_subzero = arch == "subzero"
+        is_ermac = arch == "ermac"
+
+        suit = fighter.suit_color
+        armor = fighter.armor_color
+        leather = (0.16, 0.12, 0.10)
+        dark_steel = (0.36, 0.39, 0.44)
+        bright_steel = (0.76, 0.80, 0.86)
+        gold_trim = (0.92, 0.72, 0.22) if (is_scorpion or is_ermac) else (0.70, 0.82, 0.94)
+        if is_reptile:
+            skin, skin_spec, skin_shiny = (0.48, 0.78, 0.42), 1.35, 48.0
+        elif is_ermac:
+            skin, skin_spec, skin_shiny = (0.74, 0.62, 0.55), 0.42, 18.0
+        elif is_subzero:
+            skin, skin_spec, skin_shiny = (0.88, 0.71, 0.59), 0.48, 22.0
+        else:
+            skin, skin_spec, skin_shiny = (0.85, 0.65, 0.51), 0.52, 24.0
+
+        groups: dict[tuple, list] = {}
+
+        def add(
+            jname, mesh, offset, scale, color,
+            mat="flat", spec=0.55, shiny=28.0,
+            emissive=(0.0, 0.0, 0.0), status_tint=False,
+            rot_x=0.0, rot_y=0.0, rot_z=0.0,
+        ):
+            gkey = (
+                mat, jname,
+                round(color[0], 3), round(color[1], 3), round(color[2], 3),
+                round(spec, 2), round(shiny, 1),
+                round(emissive[0], 3), round(emissive[1], 3), round(emissive[2], 3),
+                status_tint,
+            )
+            groups.setdefault(gkey, []).append((mesh, self._local_mat(offset, scale, rot_x, rot_y, rot_z)))
+
+        # --- 1. Pelvis, Obi Belt, Clan Buckle & Hip Tassets ---
+        add("pelvis", self.bevel_box, (0.0, -0.01, 0.0), (0.27, 0.21, 0.36), suit, mat="cloth", spec=0.35, shiny=16.0, status_tint=True)
+        add("pelvis", self.bevel_box, (0.0, 0.045, 0.0), (0.305, 0.095, 0.395), armor, mat="armor", spec=1.35, shiny=52.0, status_tint=True)
+        add("pelvis", self.bevel_box, (0.0, 0.045, 0.0), (0.318, 0.046, 0.408), leather, mat="cloth", spec=0.65, shiny=28.0)
+        add("pelvis", self.bevel_box, (0.162, 0.045, 0.0), (0.036, 0.082, 0.105), gold_trim, mat="metal", spec=1.9, shiny=84.0)
+        add("pelvis", self.cylinder, (0.174, 0.045, 0.0), (0.062, 0.022, 0.062), armor, mat="armor", spec=1.7, shiny=72.0, rot_z=90.0)
+        for side in (1.0, -1.0):
+            add("pelvis", self.armor_plate, (0.0, -0.065, side * 0.195), (0.11, 0.19, 0.24), armor, mat="armor", spec=1.35, shiny=52.0, rot_y=-90.0 * side, rot_z=-12.0, status_tint=True)
+            add("pelvis", self.bevel_box, (0.08, 0.045, side * 0.165), (0.065, 0.062, 0.075), leather, mat="cloth", spec=0.55)
+
+        if is_scorpion:
+            add("pelvis", self.cylinder, (0.04, -0.02, -0.225), (0.048, 0.014, 0.048), gold_trim, mat="metal", spec=1.9, shiny=82.0, rot_x=90.0)
+            add("pelvis", self.cone, (0.07, -0.11, -0.228), (0.042, 0.15, 0.024), bright_steel, mat="metal", spec=2.0, shiny=92.0, rot_z=162.0)
+        elif is_reptile:
+            for vz in (0.13, -0.13):
+                add("pelvis", self.cylinder, (0.135, 0.045, vz), (0.034, 0.082, 0.034), (0.30, 1.0, 0.32), spec=1.8, shiny=88.0, emissive=(0.12, 0.55, 0.12), rot_z=14.0)
+        elif is_subzero:
+            for vz in (0.13, -0.13):
+                add("pelvis", self.cylinder, (0.135, 0.045, vz), (0.032, 0.080, 0.032), (0.35, 0.90, 1.0), spec=1.9, shiny=92.0, emissive=(0.08, 0.38, 0.55), rot_z=14.0)
+
+        # --- 2. Sculpted Muscular Torso, V-Tabard & Back Katanas / Medallions ---
+        add("torso_b", self.torso_mesh, (0.0, 0.255, 0.0), (0.34, 0.54, 0.50), suit, mat="cloth", spec=0.38, shiny=18.0, status_tint=True)
+        for side in (1.0, -1.0):
+            add("torso_b", self.bevel_box, (0.122, 0.375, side * 0.085), (0.085, 0.145, 0.148), suit, mat="cloth", spec=0.45, shiny=22.0, rot_y=-side * 8.0, status_tint=True)
+            add("torso_b", self.bevel_box, (0.105, 0.255, side * 0.112), (0.145, 0.50, 0.132), armor, mat="armor", spec=1.45, shiny=58.0, rot_x=side * 13.5, rot_y=-side * 6.0, status_tint=True)
+            add("torso_b", self.bevel_box, (-0.102, 0.255, side * 0.108), (0.125, 0.49, 0.128), armor, mat="armor", spec=1.35, shiny=54.0, rot_x=side * 13.5, status_tint=True)
+            add("torso_b", self.bevel_box, (0.162, 0.265, side * 0.056), (0.032, 0.48, 0.024), dark_steel, mat="metal", spec=1.85, shiny=82.0, rot_x=side * 13.5)
+            add("torso_b", self.bevel_box, (0.0, 0.495, side * 0.175), (0.22, 0.048, 0.115), armor, mat="armor", spec=1.55, shiny=64.0)
+
+        if is_scorpion:
+            add("torso_b", self.bevel_box, (-0.01, 0.28, 0.0), (0.33, 0.045, 0.46), leather, mat="cloth", rot_x=28.0)
+            for sgn in (1.0, -1.0):
+                ang_k = sgn * 31.0
+                add("torso", self.cylinder, (-0.175, 0.25, 0.0), (0.034, 0.68, 0.024), (0.09, 0.09, 0.11), mat="metal", spec=1.6, shiny=76.0, rot_x=ang_k)
+                add("torso", self.cylinder, (-0.175, 0.54, sgn * 0.175), (0.040, 0.04, 0.032), gold_trim, mat="metal", spec=2.0, shiny=90.0, rot_x=ang_k)
+                add("torso", self.bevel_box, (-0.178, 0.575, sgn * 0.196), (0.020, 0.018, 0.082), gold_trim, mat="metal", spec=2.0, shiny=92.0, rot_x=ang_k)
+                add("torso", self.cylinder, (-0.178, 0.67, sgn * 0.253), (0.030, 0.18, 0.024), armor, mat="armor", spec=1.3, rot_x=ang_k)
+                add("torso", self.bevel_box, (-0.178, 0.755, sgn * 0.304), (0.034, 0.025, 0.034), gold_trim, mat="metal", spec=2.0, shiny=92.0, rot_x=ang_k)
+        elif is_subzero:
+            add("torso_b", self.cylinder, (0.172, 0.33, 0.0), (0.095, 0.024, 0.095), bright_steel, mat="metal", spec=2.0, shiny=92.0, rot_z=90.0)
+            add("torso_b", self.sphere, (0.182, 0.33, 0.0), (0.022, 0.052, 0.052), (0.30, 0.92, 1.0), spec=2.0, shiny=96.0, emissive=(0.14, 0.55, 0.80))
+        elif is_ermac:
+            add("torso_b", self.bevel_box, (0.170, 0.33, 0.0), (0.032, 0.105, 0.105), gold_trim, mat="metal", spec=1.9, shiny=88.0, rot_x=45.0)
+
+        # --- 3. Neck, Sculpted Head, Sleek Hood Cowl, Fierce Face & Curved Menpo ---
+        add("head", self.cylinder, (0.006, -0.005, 0.0), (0.130, 0.13, 0.130), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, status_tint=True)
+        add("head", self.cylinder, (-0.004, -0.038, 0.0), (0.158, 0.075, 0.162), suit, mat="cloth", spec=0.4)
+        if is_ermac:
+            add("head", self.cylinder, (0.006, 0.005, 0.0), (0.142, 0.055, 0.142), (0.28, 0.24, 0.22), mat="cloth")
+
+        # Inner skin head (chin cleanly tucked behind Menpo) + Sleek integrated Shinobi Hood
+        add("head", self.cranium_mesh, (0.006, 0.132, 0.0), (0.234, 0.258, 0.214), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, status_tint=True)
+        add("head", self.cranium_mesh, (-0.004, 0.134, 0.0), (0.258, 0.294, 0.244), suit, mat="cloth", spec=0.38, shiny=18.0, status_tint=True)
+        hood_col = armor if is_ermac else suit
+        hood_mat = "armor" if is_ermac else "cloth"
+        # Seamless Forehead Brow Cowl (covers upper hairline cleanly with zero gap)
+        add("head", self.armor_plate, (0.016, 0.194, 0.0), (0.260, 0.084, 0.240), hood_col, mat=hood_mat, spec=0.55, rot_z=-8.0)
+        # Flush temple hood framing (no bulging side blocks!)
+        for side in (1.0, -1.0):
+            add("head", self.bevel_box, (0.088, 0.146, side * 0.084), (0.048, 0.085, 0.022), suit, mat="cloth", spec=0.35, rot_y=-side * 28.0)
+
+        # Brow ridge + nose bridge + furrowed eyebrows + eye sockets + irises
+        add("head", self.bevel_box, (0.118, 0.169, 0.0), (0.032, 0.020, 0.122), skin, mat="skin", spec=skin_spec, shiny=skin_shiny)
+        add("head", self.bevel_box, (0.128, 0.138, 0.0), (0.028, 0.052, 0.024), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, rot_z=-14.0)
+
+        brow_col = (0.12, 0.22, 0.10) if is_reptile else (0.10, 0.08, 0.07)
+        for side in (1.0, -1.0):
+            add("head", self.bevel_box, (0.128, 0.168, side * 0.045), (0.018, 0.010, 0.045), brow_col, rot_x=side * 13.0, rot_y=-side * 12.0)
+            add("head", self.bevel_box, (0.119, 0.150, side * 0.045), (0.018, 0.022, 0.042), (0.06, 0.05, 0.06), rot_y=-side * 10.0)
+            if is_subzero:
+                add("head", self.sphere, (0.124, 0.150, side * 0.045), (0.024, 0.020, 0.035), (0.92, 0.96, 1.0), spec=1.4, shiny=64.0)
+                add("head", self.sphere, (0.132, 0.150, side * 0.045), (0.012, 0.015, 0.017), (0.28, 0.90, 1.0), emissive=fighter.eye_glow)
+                add("head", self.sphere, (0.136, 0.150, side * 0.045), (0.007, 0.009, 0.009), (0.03, 0.06, 0.10))
+            elif is_reptile:
+                add("head", self.sphere, (0.125, 0.150, side * 0.045), (0.025, 0.021, 0.035), (0.75, 1.0, 0.25), emissive=(0.42, 0.85, 0.12))
+                add("head", self.bevel_box, (0.135, 0.150, side * 0.045), (0.008, 0.019, 0.006), (0.02, 0.05, 0.02))
+            else:
+                add("head", self.sphere, (0.125, 0.150, side * 0.045), (0.025, 0.020, 0.036), (1.0, 0.98, 0.92), emissive=fighter.eye_glow)
+
+        if is_subzero:
+            add("head", self.bevel_box, (0.130, 0.151, -0.049), (0.010, 0.054, 0.007), (0.68, 0.16, 0.16), emissive=(0.18, 0.02, 0.02), rot_x=-6.0)
+
+        # Curved 3D Menpo Respirator Mask
+        add("head", self.mask_plate, (0.018, 0.066, 0.0), (0.264, 0.128, 0.238), armor, mat="armor", spec=1.55, shiny=64.0, rot_z=6.0)
+        add("head", self.armor_plate, (0.028, 0.063, 0.0), (0.258, 0.114, 0.138), dark_steel, mat="metal", spec=1.85, shiny=82.0, rot_z=8.0)
+        add("head", self.bevel_box, (0.152, 0.070, 0.0), (0.024, 0.112, 0.020), bright_steel, mat="metal", spec=2.0, shiny=90.0, rot_z=10.0)
+        for side in (1.0, -1.0):
+            for vy in (0.042, 0.064, 0.086):
+                vent_col = (0.20, 0.85, 0.24) if is_reptile else (0.06, 0.06, 0.08)
+                vent_em = (0.06, 0.30, 0.06) if is_reptile else (0.0, 0.0, 0.0)
+                add("head", self.bevel_box, (0.142, vy, side * 0.041), (0.018, 0.010, 0.036), vent_col, emissive=vent_em, rot_y=-side * 24.0, rot_x=side * 8.0)
+            if is_reptile:
+                add("head", self.cone, (0.148, 0.046, side * 0.027), (0.016, 0.036, 0.016), (0.82, 0.80, 0.68), spec=1.4, rot_z=180.0)
+        add("head", self.sphere, (-0.134, 0.146, 0.0), (0.055, 0.052, 0.065), armor, mat="armor", spec=1.2)
+
+        # --- 4. Shoulders, Muscular Arms, Snug Gauntlets & 5-Digit Hands ---
+        for side, pfx in ((1.0, "l_"), (-1.0, "r_")):
+            add(f"{pfx}pauldron", self.armor_plate, (0.0, 0.015, side * 0.018), (0.18, 0.155, 0.21), armor, mat="armor", spec=1.55, shiny=64.0, rot_y=-90.0 * side, rot_z=-26.0, status_tint=True)
+            add(f"{pfx}pauldron", self.bevel_box, (0.0, 0.072, side * 0.055), (0.145, 0.028, 0.125), gold_trim if is_scorpion else dark_steel, mat="metal", spec=1.9, shiny=86.0, rot_x=-side * 18.0)
+            if is_scorpion:
+                add(f"{pfx}pauldron", self.cone, (0.0, 0.105, side * 0.068), (0.032, 0.065, 0.032), gold_trim, mat="metal", spec=2.0, shiny=92.0, rot_x=-side * 24.0)
+            elif is_subzero:
+                add(f"{pfx}pauldron", self.cone, (0.0, 0.108, side * 0.068), (0.035, 0.075, 0.035), (0.45, 0.94, 1.0), spec=2.0, shiny=96.0, emissive=(0.12, 0.45, 0.65), rot_x=-side * 26.0)
+
+            add(f"{pfx}ua", self.sphere, (0.025, 0.0, 0.0), (0.148, 0.142, 0.148), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, status_tint=True)
+            add(f"{pfx}ua", self.bicep_mesh, (0.142, 0.0, 0.0), (0.146, 0.285, 0.142), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, rot_z=90.0, status_tint=True)
+            if is_ermac:
+                for bx, br in ((0.09, 0.158), (0.15, 0.160), (0.21, 0.144)):
+                    add(f"{pfx}ua", self.cylinder, (bx, 0.0, 0.0), (br, 0.032, br - 0.004), (0.30, 0.25, 0.24), mat="cloth", rot_z=86.0)
+            else:
+                add(f"{pfx}ua", self.cylinder, (0.135, 0.0, 0.0), (0.160, 0.032, 0.155), leather, mat="cloth", spec=0.7, rot_z=90.0)
+
+            add(f"{pfx}fa", self.bevel_box, (0.0, -0.012, 0.0), (0.088, 0.082, 0.098), dark_steel, mat="metal", spec=1.85, shiny=82.0)
+            add(f"{pfx}fa", self.forearm_mesh, (0.130, 0.0, 0.0), (0.126, 0.255, 0.126), suit, mat="cloth", spec=0.45, rot_z=90.0)
+            add(f"{pfx}fa", self.forearm_mesh, (0.136, 0.0, 0.0), (0.136, 0.205, 0.136), armor, mat="armor", spec=1.55, shiny=64.0, rot_z=90.0, status_tint=True)
+            add(f"{pfx}fa", self.bevel_box, (0.136, -0.048, 0.0), (0.195, 0.028, 0.068), dark_steel, mat="metal", spec=1.9, shiny=88.0)
+            # Snug tapered proximal & distal wrist cuffs!
+            add(f"{pfx}fa", self.cylinder, (0.052, 0.0, 0.0), (0.134, 0.022, 0.132), dark_steel, mat="metal", spec=1.9, shiny=86.0, rot_z=90.0)
+            add(f"{pfx}fa", self.cylinder, (0.222, 0.0, 0.0), (0.096, 0.022, 0.100), dark_steel, mat="metal", spec=1.9, shiny=86.0, rot_z=90.0)
+
+            blade_col = (0.45, 0.95, 1.0) if is_subzero else ((0.35, 0.88, 0.32) if is_reptile else bright_steel)
+            blade_em = (0.14, 0.52, 0.72) if is_subzero else ((0.06, 0.28, 0.06) if is_reptile else (0.0, 0.0, 0.0))
+            for fx_off, flen in ((0.075, 0.062), (0.135, 0.075), (0.192, 0.058)):
+                add(f"{pfx}fa", self.cone, (fx_off, -0.068, 0.0), (0.022, flen, 0.016), blade_col, mat="metal", spec=2.0, shiny=94.0, emissive=blade_em, rot_z=148.0)
+
+            add(f"{pfx}fi", self.bevel_box, (0.036, 0.0, 0.0), (0.078, 0.044, 0.088), suit, mat="cloth", spec=0.6)
+            add(f"{pfx}fi", self.bevel_box, (0.034, 0.020, 0.0), (0.064, 0.018, 0.078), armor, mat="armor", spec=1.6, shiny=68.0)
+            for fz in (-0.031, -0.010, 0.010, 0.031):
+                if hand_open_flag:
+                    add(f"{pfx}fi", self.bevel_box, (0.095, 0.004, fz), (0.062, 0.018, 0.018), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, rot_z=8.0)
+                else:
+                    add(f"{pfx}fi", self.bevel_box, (0.076, 0.005, fz), (0.032, 0.024, 0.019), skin, mat="skin", spec=skin_spec, shiny=skin_shiny)
+                    add(f"{pfx}fi", self.bevel_box, (0.072, -0.018, fz), (0.036, 0.022, 0.018), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, rot_z=-35.0)
+            thumb_z = -side * 0.048
+            if hand_open_flag:
+                add(f"{pfx}fi", self.bevel_box, (0.052, 0.008, thumb_z * 1.15), (0.052, 0.020, 0.022), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, rot_y=side * 38.0)
+            else:
+                add(f"{pfx}fi", self.bevel_box, (0.056, -0.012, thumb_z * 0.82), (0.048, 0.022, 0.024), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, rot_y=-side * 22.0)
+
+        # --- 5. Muscular Legs, Knee Poleyns, Shin Greaves & Armored Tabi Boots ---
+        for side, pfx in ((1.0, "l_"), (-1.0, "r_")):
+            add(f"{pfx}th", self.sphere, (0.0, -0.01, 0.0), (0.168, 0.155, 0.168), suit, mat="cloth", spec=0.35)
+            add(f"{pfx}th", self.thigh_mesh, (0.0, -0.20, 0.0), (0.184, 0.405, 0.178), suit, mat="cloth", spec=0.38, shiny=18.0, status_tint=True)
+            add(f"{pfx}th", self.cylinder, (0.0, -0.18, 0.0), (0.192, 0.036, 0.186), leather, mat="cloth", spec=0.7)
+            add(f"{pfx}th", self.bevel_box, (0.02, -0.18, side * 0.090), (0.075, 0.095, 0.028), dark_steel, mat="metal", spec=1.8, shiny=80.0)
+
+            add(f"{pfx}shn", self.armor_plate, (0.012, 0.010, 0.0), (0.182, 0.125, 0.168), dark_steel, mat="metal", spec=1.9, shiny=86.0)
+            add(f"{pfx}shn", self.bevel_box, (0.096, 0.012, 0.0), (0.030, 0.075, 0.068), armor, mat="armor", spec=1.6, shiny=68.0, rot_x=45.0)
+            add(f"{pfx}shn", self.calf_mesh, (0.0, -0.20, 0.0), (0.156, 0.395, 0.152), suit, mat="cloth", spec=0.38)
+            add(f"{pfx}shn", self.armor_plate, (0.015, -0.185, 0.0), (0.178, 0.305, 0.164), armor, mat="armor", spec=1.55, shiny=64.0, status_tint=True)
+            add(f"{pfx}shn", self.bevel_box, (0.098, -0.185, 0.0), (0.024, 0.285, 0.024), dark_steel, mat="metal", spec=1.9, shiny=88.0)
+            for sy, sr in ((-0.11, 0.164), (-0.26, 0.132)):
+                add(f"{pfx}shn", self.cylinder, (0.0, sy, 0.0), (sr, 0.026, sr - 0.004), leather, mat="cloth", spec=0.65)
+
+            add(f"{pfx}bt", self.cylinder, (-0.028, 0.052, 0.0), (0.126, 0.088, 0.124), suit, mat="cloth", spec=0.45)
+            add(f"{pfx}bt", self.bevel_box, (-0.052, 0.014, 0.0), (0.108, 0.082, 0.126), leather, mat="cloth", spec=0.75)
+            add(f"{pfx}bt", self.bevel_box, (0.036, 0.024, 0.0), (0.148, 0.068, 0.132), armor, mat="armor", spec=1.55, shiny=64.0, rot_z=-14.0)
+            add(f"{pfx}bt", self.bevel_box, (0.102, 0.0, 0.0), (0.118, 0.058, 0.128), suit, mat="cloth", spec=0.65)
+            add(f"{pfx}bt", self.bevel_box, (0.145, -0.005, 0.0), (0.052, 0.048, 0.122), dark_steel, mat="metal", spec=1.9, shiny=86.0)
+            add(f"{pfx}bt", self.bevel_box, (0.036, -0.027, 0.0), (0.275, 0.026, 0.138), (0.07, 0.07, 0.08), spec=0.3, shiny=12.0)
+
+        # Sort batches by material so each texture is bound ONLY ONCE per fighter!
+        mat_order = {"armor": 0, "cloth": 1, "skin": 2, "metal": 3, "flat": 4}
+        compiled = []
+        for gkey, items in sorted(groups.items(), key=lambda kv: mat_order.get(kv[0][0], 9)):
+            mat, jname, r, g, b, spec, shiny, er, eg, eb, status_tint = gkey
+            compiled.append({
+                "mat": mat,
+                "joint": jname,
+                "color": (r, g, b),
+                "spec": spec,
+                "shiny": shiny,
+                "emissive": (er, eg, eb),
+                "status_tint": status_tint,
+                "mesh": merge_transformed_meshes(items),
+            })
+
+        self._rig_cache[key] = compiled
+        return compiled
 
 
 # ---------------------------------------------------------------------------
@@ -979,6 +1281,7 @@ class Fighter:
 
     def _update_joint_matrices(self):
         p = self._compute_pose()
+        self._last_pose = p
         base_yaw = 0.0 if self.facing > 0 else 180.0
         yaw_rad = math.radians(base_yaw - self.facing * p["body_yaw"])
 
@@ -1001,10 +1304,15 @@ class Fighter:
             m_el = glm.translate(m_ua, glm.vec3(0.28, 0.0, 0.0))
             m_fa = glm.rotate(m_el, math.radians(elb), glm.vec3(0.0, 0.0, 1.0))
             m_fi = glm.translate(m_fa, glm.vec3(0.26, 0.0, 0.0))
-            return m_ua, m_fa, m_fi
+            return m_sh, m_ua, m_fa, m_fi
 
-        l_ua, l_fa, l_fi = build_arm(0.26, p["l_sh_pitch"], p["l_sh_roll"], p["l_elb"])
-        r_ua, r_fa, r_fi = build_arm(-0.26, p["r_sh_pitch"], p["r_sh_roll"], p["r_elb"])
+        l_sh, l_ua, l_fa, l_fi = build_arm(0.265, p["l_sh_pitch"], p["l_sh_roll"], p["l_elb"])
+        r_sh, r_ua, r_fa, r_fi = build_arm(-0.265, p["r_sh_pitch"], p["r_sh_roll"], p["r_elb"])
+
+        l_pauldron = glm.rotate(l_sh, math.radians((p["l_sh_pitch"] - 35.0) * 0.35), glm.vec3(0.0, 0.0, 1.0))
+        r_pauldron = glm.rotate(r_sh, math.radians((p["r_sh_pitch"] - 35.0) * 0.35), glm.vec3(0.0, 0.0, 1.0))
+        breath = 1.0 + 0.014 * math.sin(self.anim_clock * 3.6)
+        m_torso_b = glm.scale(m_torso, glm.vec3(breath, 1.0, breath))
 
         def build_leg(z_off, hip_ang, knee_ang):
             m_hp = glm.translate(m_pelvis, glm.vec3(0.0, -0.06, z_off))
@@ -1018,9 +1326,9 @@ class Fighter:
         r_th, r_shn, r_bt = build_leg(-0.13, p["r_hip"], p["r_knee"])
 
         self._joints = {
-            "pelvis": m_pelvis, "torso": m_torso, "head": m_head,
-            "l_ua": l_ua, "l_fa": l_fa, "l_fi": l_fi,
-            "r_ua": r_ua, "r_fa": r_fa, "r_fi": r_fi,
+            "pelvis": m_pelvis, "torso": m_torso, "torso_b": m_torso_b, "head": m_head,
+            "l_sh": l_sh, "l_pauldron": l_pauldron, "l_ua": l_ua, "l_fa": l_fa, "l_fi": l_fi,
+            "r_sh": r_sh, "r_pauldron": r_pauldron, "r_ua": r_ua, "r_fa": r_fa, "r_fi": r_fi,
             "l_th": l_th, "l_shn": l_shn, "l_bt": l_bt,
             "r_th": r_th, "r_shn": r_shn, "r_bt": r_bt,
         }
@@ -1036,28 +1344,62 @@ class Fighter:
     def draw(self, shader, assets: FighterAssets, xray_active: bool = False):
         shader.use()
         J = self._joints
+        pose = getattr(self, "_last_pose", None) or self._compute_pose()
 
-        def part(mesh, parent_m, offset, scale, color, textured=False, spec=0.6,
-                 shiny=32.0, emissive=(0.0, 0.0, 0.0), alpha=1.0, rot_z=0.0):
+        is_reptile = self.archetype == "reptile"
+        is_scorpion = self.archetype == "scorpion"
+        is_ermac = self.archetype == "ermac"
+
+        mat_textures = {
+            "armor": (assets.armor_diff, assets.armor_spec, 0.0),
+            "cloth": (assets.cloth_diff, assets.cloth_spec, 0.0),
+            "skin": (
+                (assets.reptile_diff, assets.reptile_spec, 0.16)
+                if is_reptile
+                else (assets.skin_diff, assets.skin_spec, 0.36)
+            ),
+            "metal": (assets.metal_diff, assets.metal_spec, 0.0),
+            "flat": (0, 0, 0.0),
+        }
+        gl_state = {"mat": None, "color": None, "spec": None, "shiny": None, "em": None, "alpha": None}
+
+        def set_draw_state(mat_name, color, spec, shiny, em, alpha):
+            if gl_state["mat"] != mat_name:
+                gl_state["mat"] = mat_name
+                d_tex, s_tex, wrap = mat_textures[mat_name]
+                has_tex = d_tex != 0
+                if has_tex:
+                    GL.glActiveTexture(GL.GL_TEXTURE0)
+                    GL.glBindTexture(GL.GL_TEXTURE_2D, d_tex)
+                    GL.glActiveTexture(GL.GL_TEXTURE1)
+                    GL.glBindTexture(GL.GL_TEXTURE_2D, s_tex)
+                shader.set_bool("useTexture", has_tex)
+                shader.set_bool("useSpecularMap", has_tex)
+                shader.set_float("wrapLighting", wrap)
+            if gl_state["color"] != color:
+                gl_state["color"] = color
+                shader.set_vec3("baseColor", *color)
+            if gl_state["spec"] != spec:
+                gl_state["spec"] = spec
+                shader.set_float("specStrength", spec)
+            if gl_state["shiny"] != shiny:
+                gl_state["shiny"] = shiny
+                shader.set_float("shininess", shiny)
+            if gl_state["em"] != em:
+                gl_state["em"] = em
+                shader.set_vec3("emissiveColor", *em)
+            if gl_state["alpha"] != alpha:
+                gl_state["alpha"] = alpha
+                shader.set_float("alpha", alpha)
+
+        def dyn_part(mesh, parent_m, offset, scale, color, mat="flat", spec=0.55, shiny=28.0, emissive=(0.0, 0.0, 0.0), alpha=1.0, rot_z=0.0):
             m = glm.translate(parent_m, glm.vec3(*offset))
             if rot_z != 0.0:
                 m = glm.rotate(m, math.radians(rot_z), glm.vec3(0.0, 0.0, 1.0))
             m = glm.scale(m, glm.vec3(*scale))
+            set_draw_state(mat, color, spec, shiny, emissive, alpha)
             shader.set_mat4("model", m)
-            shader.set_bool("useTexture", textured)
-            shader.set_bool("useSpecularMap", textured)
-            shader.set_vec3("baseColor", *color)
-            shader.set_float("specStrength", spec)
-            shader.set_float("shininess", shiny)
-            shader.set_vec3("emissiveColor", *emissive)
-            shader.set_float("alpha", alpha)
-            shader.set_vec2("uvScale", 1.0, 1.0)
             mesh.draw()
-
-        GL.glActiveTexture(GL.GL_TEXTURE0)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, assets.armor_diff)
-        GL.glActiveTexture(GL.GL_TEXTURE1)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, assets.armor_spec)
 
         status_em = (0.0, 0.0, 0.0)
         if self.burn_timer > 0.0:
@@ -1068,63 +1410,72 @@ class Fighter:
             status_em = (0.12, 0.48, 0.25)
 
         stealth_on = self.stealth_timer > 0.0
-        body_alpha = 0.28 if xray_active else (0.20 if stealth_on else 1.0)
+        body_alpha = 0.26 if xray_active else (0.20 if stealth_on else 1.0)
         if xray_active or stealth_on:
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
 
         shader.set_vec3("rimColor", *self.rim_color)
-        shader.set_float("rimStrength", 0.42)
+        shader.set_float("rimStrength", 0.44)
 
-        suit, armor, skin = self.suit_color, self.armor_color, (0.82, 0.64, 0.50)
+        hand_open_flag = int(
+            self.state == "ATTACK"
+            and self.current_move is not None
+            and (self.current_move.name == "SPECIAL" or (self.current_move.name == "SIGNATURE" and is_ermac))
+        )
 
-        # Pelvis & Sash
-        part(assets.cube, J["pelvis"], (0.0, 0.0, 0.0), (0.28, 0.20, 0.38), suit, alpha=body_alpha)
-        part(assets.cube, J["pelvis"], (0.0, 0.04, 0.0), (0.31, 0.09, 0.41), armor, textured=True, spec=1.5, shiny=64.0, emissive=status_em, alpha=body_alpha)
-        part(assets.cube, J["pelvis"], (0.14, -0.18, 0.0), (0.05, 0.34, 0.18), armor, textured=True, spec=1.1, emissive=status_em, alpha=body_alpha)
+        # 1. Draw pre-merged anatomical & armor batches per joint (fast GPU path!)
+        for batch in assets.get_compiled_rig(self, hand_open_flag):
+            em = status_em if (batch["status_tint"] and status_em != (0.0, 0.0, 0.0)) else batch["emissive"]
+            set_draw_state(batch["mat"], batch["color"], batch["spec"], batch["shiny"], em, body_alpha)
+            shader.set_mat4("model", J[batch["joint"]])
+            batch["mesh"].draw()
 
-        # Torso & V-Vest
-        part(assets.cube, J["torso"], (0.0, 0.27, 0.0), (0.28, 0.50, 0.44), suit, emissive=status_em, alpha=body_alpha)
-        part(assets.cube, J["torso"], (0.02, 0.30, 0.12), (0.31, 0.46, 0.16), armor, textured=True, spec=1.4, shiny=56.0, emissive=status_em, alpha=body_alpha)
-        part(assets.cube, J["torso"], (0.02, 0.30, -0.12), (0.31, 0.46, 0.16), armor, textured=True, spec=1.4, shiny=56.0, emissive=status_em, alpha=body_alpha)
-        part(assets.sphere, J["torso"], (0.0, 0.47, 0.27), (0.20, 0.16, 0.20), armor, textured=True, spec=1.6, alpha=body_alpha)
-        part(assets.sphere, J["torso"], (0.0, 0.47, -0.27), (0.20, 0.16, 0.20), armor, textured=True, spec=1.6, alpha=body_alpha)
+        # 2. Secondary-motion cloth (2-segment loincloths, flowing headband ribbons, Ermac soul core)
+        t = self.anim_clock
+        armor = self.armor_color
+        gold_trim = (0.92, 0.72, 0.22) if (is_scorpion or is_ermac) else (0.70, 0.82, 0.94)
+        move_drag = max(-18.0, min(18.0, -self.facing * self.vx * 3.2))
+        cloth_wave = 6.5 * math.sin(t * 5.8)
 
-        # Hood, Mask, Glowing Eyes & Headband
-        part(assets.sphere, J["head"], (0.0, 0.12, 0.0), (0.27, 0.30, 0.26), suit, alpha=body_alpha)
-        part(assets.cube, J["head"], (0.09, 0.13, 0.0), (0.12, 0.08, 0.20), skin, alpha=body_alpha)
-        part(assets.cube, J["head"], (0.08, 0.06, 0.0), (0.16, 0.13, 0.22), armor, textured=True, spec=1.6, shiny=64.0, alpha=body_alpha)
-        part(assets.cube, J["head"], (0.145, 0.14, 0.055), (0.03, 0.028, 0.055), (1.0, 1.0, 1.0), emissive=self.eye_glow, alpha=body_alpha)
-        part(assets.cube, J["head"], (0.145, 0.14, -0.055), (0.03, 0.028, 0.055), (1.0, 1.0, 1.0), emissive=self.eye_glow, alpha=body_alpha)
-        sway = 14.0 * math.sin(self.anim_clock * 7.0)
-        part(assets.cube, J["head"], (-0.20, 0.14, 0.04), (0.26, 0.045, 0.04), armor, rot_z=-18.0 + sway, alpha=body_alpha)
-        part(assets.cube, J["head"], (-0.19, 0.10, -0.04), (0.24, 0.045, 0.04), armor, rot_z=-28.0 - sway, alpha=body_alpha)
+        kick_lift = max(0.0, pose["l_hip"], pose["r_hip"]) * 0.42
+        front_a1 = 8.0 + kick_lift + max(0.0, -move_drag) * 0.6 + cloth_wave * 0.6
+        front_a2 = 10.0 + cloth_wave * 1.15
+        m_lf1 = glm.rotate(glm.translate(J["pelvis"], glm.vec3(0.148, 0.01, 0.0)), math.radians(front_a1), glm.vec3(0.0, 0.0, 1.0))
+        dyn_part(assets.bevel_box, m_lf1, (0.0, -0.10, 0.0), (0.034, 0.21, 0.175), armor, mat="armor", spec=1.25, shiny=48.0, emissive=status_em, alpha=body_alpha)
+        m_lf2 = glm.rotate(glm.translate(m_lf1, glm.vec3(0.0, -0.19, 0.0)), math.radians(front_a2), glm.vec3(0.0, 0.0, 1.0))
+        dyn_part(assets.bevel_box, m_lf2, (0.0, -0.095, 0.0), (0.030, 0.19, 0.155), armor, mat="armor", spec=1.25, shiny=48.0, emissive=status_em, alpha=body_alpha)
+        dyn_part(assets.bevel_box, m_lf2, (0.004, -0.182, 0.0), (0.036, 0.026, 0.158), gold_trim, mat="metal", spec=1.8, shiny=78.0, alpha=body_alpha)
 
-        # Arms & Legs
-        for ua, fa, fi in ((J["l_ua"], J["l_fa"], J["l_fi"]), (J["r_ua"], J["r_fa"], J["r_fi"])):
-            part(assets.cylinder, ua, (0.14, 0.0, 0.0), (0.13, 0.28, 0.13), skin, rot_z=90.0, alpha=body_alpha)
-            part(assets.cylinder, fa, (0.13, 0.0, 0.0), (0.125, 0.26, 0.125), armor, textured=True, spec=1.6, rot_z=90.0, alpha=body_alpha)
-            part(assets.sphere, fi, (0.0, 0.0, 0.0), (0.14, 0.14, 0.14), suit, spec=0.9, alpha=body_alpha)
+        back_a1 = -8.0 - abs(move_drag) * 0.5 - cloth_wave * 0.6
+        m_lb1 = glm.rotate(glm.translate(J["pelvis"], glm.vec3(-0.145, 0.01, 0.0)), math.radians(back_a1), glm.vec3(0.0, 0.0, 1.0))
+        dyn_part(assets.bevel_box, m_lb1, (0.0, -0.15, 0.0), (0.030, 0.30, 0.185), armor, mat="armor", spec=1.2, shiny=46.0, emissive=status_em, alpha=body_alpha)
 
-        for th, shn, bt in ((J["l_th"], J["l_shn"], J["l_bt"]), (J["r_th"], J["r_shn"], J["r_bt"])):
-            part(assets.cylinder, th, (0.0, -0.20, 0.0), (0.165, 0.40, 0.165), suit, alpha=body_alpha)
-            part(assets.cylinder, shn, (0.0, -0.20, 0.0), (0.145, 0.40, 0.145), armor, textured=True, spec=1.6, alpha=body_alpha)
-            part(assets.cube, bt, (0.04, 0.02, 0.0), (0.26, 0.11, 0.15), suit, spec=1.1, alpha=body_alpha)
+        for idx_r, (z_r, base_ang, ph) in enumerate(((0.036, -16.0, 0.0), (-0.036, -28.0, 1.3))):
+            w1 = 12.0 * math.sin(t * 6.8 + ph) + move_drag * 0.7
+            w2 = 16.0 * math.sin(t * 6.8 + ph - 1.1) + move_drag * 0.5
+            mr1 = glm.rotate(glm.translate(J["head"], glm.vec3(-0.140, 0.144 - 0.018 * idx_r, z_r)), math.radians(base_ang + w1), glm.vec3(0.0, 0.0, 1.0))
+            dyn_part(assets.bevel_box, mr1, (-0.085, 0.0, 0.0), (0.175, 0.036, 0.026), armor, mat="armor", spec=1.15, alpha=body_alpha)
+            mr2 = glm.rotate(glm.translate(mr1, glm.vec3(-0.165, 0.0, 0.0)), math.radians(w2), glm.vec3(0.0, 0.0, 1.0))
+            dyn_part(assets.bevel_box, mr2, (-0.080, 0.0, 0.0), (0.165, 0.030, 0.020), armor, mat="armor", spec=1.15, alpha=body_alpha)
 
+        if is_ermac:
+            pulse = 0.75 + 0.25 * math.sin(t * 6.0)
+            dyn_part(
+                assets.sphere, J["torso_b"], (0.182, 0.33, 0.0), (0.028, 0.062, 0.062),
+                (0.35, 1.0, 0.58), spec=2.0, shiny=96.0,
+                emissive=(0.22 * pulse, 0.88 * pulse, 0.40 * pulse), alpha=body_alpha
+            )
+
+        # 3. Batched Anatomical X-Ray Skeleton Overlay
         if xray_active:
             GL.glDisable(GL.GL_DEPTH_TEST)
-            bone_col, bone_em = (0.95, 0.98, 1.0), (0.72, 0.92, 1.0)
-            part(assets.sphere, J["head"], (0.02, 0.14, 0.0), (0.20, 0.22, 0.19), bone_col, emissive=bone_em)
-            part(assets.cube, J["head"], (0.07, 0.04, 0.0), (0.11, 0.08, 0.12), bone_col, emissive=bone_em)
-            part(assets.cylinder, J["torso"], (0.0, 0.26, 0.0), (0.06, 0.52, 0.06), bone_col, emissive=bone_em)
-            for ry in (0.18, 0.29, 0.40):
-                part(assets.cube, J["torso"], (0.02, ry, 0.0), (0.18, 0.04, 0.30), bone_col, emissive=bone_em)
-            for ua, fa in ((J["l_ua"], J["l_fa"]), (J["r_ua"], J["r_fa"])):
-                part(assets.cylinder, ua, (0.14, 0.0, 0.0), (0.05, 0.26, 0.05), bone_col, emissive=bone_em, rot_z=90.0)
-                part(assets.cylinder, fa, (0.13, 0.0, 0.0), (0.045, 0.24, 0.045), bone_col, emissive=bone_em, rot_z=90.0)
-            for th, shn in ((J["l_th"], J["l_shn"]), (J["r_th"], J["r_shn"])):
-                part(assets.cylinder, th, (0.0, -0.20, 0.0), (0.06, 0.38, 0.06), bone_col, emissive=bone_em)
-                part(assets.cylinder, shn, (0.0, -0.20, 0.0), (0.05, 0.38, 0.05), bone_col, emissive=bone_em)
+            set_draw_state("flat", (0.95, 0.98, 1.0), 0.6, 32.0, (0.72, 0.92, 1.0), 1.0)
+            for jname, xmesh in assets.get_xray_batches():
+                shader.set_mat4("model", J[jname])
+                xmesh.draw()
+            for side in (1.0, -1.0):
+                dyn_part(assets.sphere, J["head"], (0.112, 0.148, side * 0.044), (0.032, 0.032, 0.038), (0.05, 0.12, 0.18), emissive=(0.04, 0.15, 0.25))
             GL.glEnable(GL.GL_DEPTH_TEST)
 
         if xray_active or stealth_on:
@@ -1133,8 +1484,8 @@ class Fighter:
         if self.freeze_timer > 0.0:
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-            part(
-                assets.cube,
+            dyn_part(
+                assets.bevel_box,
                 glm.translate(glm.mat4(1.0), glm.vec3(self.x, self.y + 0.92, self.z)),
                 (0.0, 0.0, 0.0), (0.92, 1.90, 0.78),
                 (0.35, 0.90, 1.0), spec=2.0, shiny=96.0,
@@ -1142,8 +1493,7 @@ class Fighter:
             )
             GL.glDisable(GL.GL_BLEND)
 
-        shader.set_vec3("emissiveColor", 0.0, 0.0, 0.0)
-        shader.set_float("alpha", 1.0)
+        set_draw_state("flat", (1.0, 1.0, 1.0), 0.55, 28.0, (0.0, 0.0, 0.0), 1.0)
 
     def draw_debug_hitboxes(self, shader, assets: FighterAssets):
         shader.use()

@@ -92,32 +92,139 @@ def make_pillar_stone(rng):
 
 
 def make_ninja_armor(rng):
-    """Classic MK quilted diamond ninja fabric + polished metallic armor border.
-
-    Base is neutral bright greyscale so multiplying by baseColor produces crisp
-    Scorpion Gold, Sub-Zero Cyan, or Obsidian Black cloth while preserving weave!
-    """
-    s = 256
+    """High-detail MK diamond-quilted Kevlar/silk tabard + double stitching + brushed metal trim."""
+    s = 512
     y, x = np.mgrid[0:s, 0:s]
 
-    # Classic MK diamond quilting pattern: |sin(u+v)| * |sin(u-v)|
-    u = (x / s) * math.pi * 6.0
-    v = (y / s) * math.pi * 6.0
-    quilted = np.abs(np.sin(u + v)) * np.abs(np.sin(u - v))
-    weave = 3.5 * np.sin(x * 0.9) * np.sin(y * 0.9)
-    cloth = 175.0 + 62.0 * (quilted ** 0.55) + weave + rng.normal(0.0, 4.0, (s, s))
+    # Crisp diamond quilting with recessed stitch grooves
+    u = (x / s) * math.pi * 8.0
+    v = (y / s) * math.pi * 8.0
+    d1 = np.abs(np.sin(u + v))
+    d2 = np.abs(np.sin(u - v))
+    quilted = d1 * d2
+    seam = (d1 < 0.085) | (d2 < 0.085)
+    stitch_dash = ((x + y) // 6) % 2 == 0
+    stitches = seam & stitch_dash
 
-    # Metallic harness trim on left/right borders
-    border = (x < 24) | (x > s - 24) | (y < 18) | (y > s - 18)
-    metal = 215.0 + rng.normal(0.0, 8.0, (s, s))
+    # Fine silk-ballistic cross-weave + subtle battle wear scratches
+    weave = 4.5 * np.sin(x * 1.3) * np.sin(y * 1.3)
+    scratch = np.exp(-(((x - 0.62 * y - 90) % 180 - 90) ** 2) / 3.5) * (rng.random((s, s)) > 0.65)
+    cloth = 166.0 + 70.0 * (quilted ** 0.52) + weave + rng.normal(0.0, 3.5, (s, s))
+    cloth[seam] *= 0.62
+    cloth[stitches] = 212.0
+    cloth += 18.0 * scratch
+
+    # Brushed metallic harness border + rivet studs along left/right edges
+    border = (x < 38) | (x > s - 38) | (y < 24) | (y > s - 24)
+    inner_piping = ((x >= 38) & (x < 46)) | ((x <= s - 38) & (x > s - 46))
+    aniso = 8.0 * np.sin(y * 0.85 + 0.4 * np.sin(x * 0.2))
+    metal = 218.0 + aniso + rng.normal(0.0, 5.0, (s, s))
     cloth[border] = metal[border]
+    cloth[inner_piping] = 95.0
+
+    # Rivets along side trim
+    for ry in range(48, s - 32, 64):
+        for rx in (19, s - 19):
+            dist2 = (x - rx) ** 2 + (y - ry) ** 2
+            rivet = dist2 < 36
+            rim = (dist2 >= 36) & (dist2 < 64)
+            cloth[rivet] = 248.0
+            cloth[rim] = 110.0
 
     _save_rgb(np.repeat(cloth[..., None], 3, axis=-1), "ninja_armor_diffuse.png")
 
-    # Specular map: quilted cloth has soft sheen (~55), metallic trim gleams brightly (~235)!
-    spec = 45.0 + 30.0 * quilted
-    spec[border] = 235.0
+    spec = 42.0 + 38.0 * quilted + 25.0 * scratch
+    spec[seam] = 14.0
+    spec[border] = 238.0
+    spec[inner_piping] = 150.0
     _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "ninja_armor_specular.png")
+
+
+def make_ninja_cloth(rng):
+    """Woven shinobi martial-arts gi fabric with subtle tension folds & matte sheen."""
+    s = 512
+    y, x = np.mgrid[0:s, 0:s]
+
+    # Diagonal twill weave + natural cloth fold undulations
+    twill = 7.5 * np.sin((x + y) * 1.15) + 4.5 * np.cos((x - y) * 1.15)
+    folds = 18.0 * np.sin(y * 0.055 + 0.9 * np.sin(x * 0.03)) + 10.0 * np.cos(x * 0.04 - y * 0.025)
+    val = 192.0 + twill + folds + rng.normal(0.0, 4.5, (s, s))
+    _save_rgb(np.repeat(val[..., None], 3, axis=-1), "ninja_cloth_diffuse.png")
+
+    spec = 24.0 + 14.0 * (0.5 + 0.5 * np.sin(y * 0.055)) + rng.normal(0.0, 2.5, (s, s))
+    _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "ninja_cloth_specular.png")
+
+
+def make_ninja_skin(rng):
+    """Realistic human skin micro-texture (pores, warm dermal variation & natural skin sheen)."""
+    s = 512
+    y, x = np.mgrid[0:s, 0:s]
+
+    # Subtle muscle fiber / tendon contour along vertical limb axis (y) + fine skin pores
+    muscle_contour = 12.0 * np.sin((x / s) * 2.0 * math.pi * 2.0) * np.sin((y / s) * math.pi)
+    pores = rng.normal(0.0, 4.2, (s, s))
+    cell = np.sin(x * 0.65) * np.cos(y * 0.65) * 3.0
+    subsurface_mottling = 5.5 * np.sin(x * 0.045) * np.cos(y * 0.05)
+
+    base = 218.0 + muscle_contour + pores + cell
+    r = base + 8.0 + subsurface_mottling
+    g = base - 3.0 - 0.3 * subsurface_mottling
+    b = base - 10.0 - 0.6 * subsurface_mottling
+    _save_rgb(np.stack([r, g, b], axis=-1), "ninja_skin_diffuse.png")
+
+    # Natural perspiration / skin oil sheen along muscle ridges, darker in pore crevices
+    ridge = 0.5 + 0.5 * np.sin((x / s) * 2.0 * math.pi * 2.0)
+    spec = 52.0 + 36.0 * ridge + cell * 2.5 + rng.normal(0.0, 3.5, (s, s))
+    _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "ninja_skin_specular.png")
+
+
+def make_reptile_skin(rng):
+    """Overlapping hexagonal Zaterran reptilian scales with glossy wet specular highlights."""
+    s = 512
+    y, x = np.mgrid[0:s, 0:s]
+
+    # Staggered hexagonal scale grid
+    scale_w = 22.0
+    scale_h = 18.0
+    row = np.floor(y / scale_h)
+    fx = ((x + (row % 2) * (scale_w * 0.5)) % scale_w) / scale_w - 0.5
+    fy = (y % scale_h) / scale_h - 0.5
+    dist = np.sqrt((fx * 1.15) ** 2 + (fy * 1.25) ** 2)
+    dome = np.clip(1.0 - (dist / 0.56) ** 2.2, 0.0, 1.0)
+    crevice = dist > 0.49
+
+    mottling = 18.0 * np.sin(x * 0.035) * np.cos(y * 0.04) + rng.normal(0.0, 4.5, (s, s))
+    val = 95.0 + 132.0 * (dome ** 0.65) + mottling
+    r = val * 0.62
+    g = val * 1.06
+    b = val * 0.56
+    r[crevice] *= 0.42
+    g[crevice] *= 0.48
+    b[crevice] *= 0.40
+    _save_rgb(np.stack([r, g, b], axis=-1), "reptile_skin_diffuse.png")
+
+    spec = 35.0 + 195.0 * (dome ** 1.6)
+    spec[crevice] = 12.0
+    _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "reptile_skin_specular.png")
+
+
+def make_dark_metal(rng):
+    """Forged brushed gunmetal/steel for gauntlets, greaves, faceplates, buckles & blades."""
+    s = 512
+    y, x = np.mgrid[0:s, 0:s]
+
+    brushed = 14.0 * np.sin(y * 1.4 + 0.5 * np.sin(x * 0.15)) + 6.0 * np.cos(x * 0.35)
+    hammered = 9.0 * np.sin(x * 0.09) * np.cos(y * 0.09)
+    scratches = 22.0 * (rng.random((s, s)) > 0.994)
+    metal = 178.0 + brushed + hammered + scratches + rng.normal(0.0, 4.5, (s, s))
+
+    r = metal * 0.96
+    g = metal * 0.98
+    b = metal * 1.04
+    _save_rgb(np.stack([r, g, b], axis=-1), "dark_metal_diffuse.png")
+
+    spec = 175.0 + 45.0 * (0.5 + 0.5 * np.sin(y * 1.4)) + scratches * 1.5
+    _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "dark_metal_specular.png")
 
 
 def make_skybox_faces(rng):
@@ -225,6 +332,14 @@ def ensure_resources():
         "pillar_specular.png",
         "ninja_armor_diffuse.png",
         "ninja_armor_specular.png",
+        "ninja_cloth_diffuse.png",
+        "ninja_cloth_specular.png",
+        "ninja_skin_diffuse.png",
+        "ninja_skin_specular.png",
+        "reptile_skin_diffuse.png",
+        "reptile_skin_specular.png",
+        "dark_metal_diffuse.png",
+        "dark_metal_specular.png",
         "sky_nz.png",
     ]
     if all(os.path.exists(os.path.join(TEX_DIR, f)) for f in needed):
@@ -238,6 +353,10 @@ def generate_all():
     make_pit_stone(rng)
     make_pillar_stone(rng)
     make_ninja_armor(rng)
+    make_ninja_cloth(rng)
+    make_ninja_skin(rng)
+    make_reptile_skin(rng)
+    make_dark_metal(rng)
     make_skybox_faces(rng)
     print(f"[make_resources] Generated procedural MK textures & skybox in {TEX_DIR}")
 

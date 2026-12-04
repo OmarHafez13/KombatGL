@@ -32,6 +32,7 @@ uniform vec3 emissiveColor;
 uniform float specStrength;
 uniform float shininess;
 uniform float alpha;
+uniform float wrapLighting;
 
 uniform vec3 rimColor;
 uniform float rimStrength;
@@ -91,14 +92,20 @@ void main()
 
     vec3 viewDir = normalize(viewPos - FragPos);
 
-    // 1. Directional Moonlight (Blinn-Phong)
+    // 1. Directional Moonlight (Blinn-Phong + Optional Subsurface Skin Wrap)
     vec3 lightDir = normalize(-dirLight.direction);
-    float diff = max(dot(norm, lightDir), 0.0);
+    float ndl = dot(norm, lightDir);
+    float diff = (wrapLighting > 0.001)
+        ? max((ndl + wrapLighting) / (1.0 + wrapLighting), 0.0)
+        : max(ndl, 0.0);
+    vec3 sssTint = (wrapLighting > 0.001)
+        ? vec3(0.14, 0.035, 0.02) * clamp(1.0 - abs(ndl), 0.0, 1.0) * wrapLighting
+        : vec3(0.0);
     vec3 halfwayDir = normalize(lightDir + viewDir);
     float spec = pow(max(dot(norm, halfwayDir), 0.0), max(shininess, 2.0));
 
     vec3 ambientTotal = dirLight.ambient * albedo;
-    vec3 diffuseTotal = dirLight.diffuse * diff * albedo;
+    vec3 diffuseTotal = dirLight.diffuse * (diff * albedo + sssTint * albedo);
     vec3 specularTotal = dirLight.specular * spec * specMask;
 
     // 2. Dynamic Point Lights (Flickering Fire Braziers + Flying Projectiles)
@@ -109,7 +116,10 @@ void main()
         float atten = pointLights[i].intensity /
                       (1.0 + pointLights[i].linear * dist + pointLights[i].quadratic * dist * dist);
 
-        float pDiff = max(dot(norm, pDir), 0.0);
+        float pNdl = dot(norm, pDir);
+        float pDiff = (wrapLighting > 0.001)
+            ? max((pNdl + wrapLighting) / (1.0 + wrapLighting), 0.0)
+            : max(pNdl, 0.0);
         vec3 pHalf = normalize(pDir + viewDir);
         float pSpec = pow(max(dot(norm, pHalf), 0.0), max(shininess, 2.0));
 

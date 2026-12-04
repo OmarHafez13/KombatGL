@@ -202,6 +202,12 @@ class Mesh:
     """Stores a VAO + vertex/index count for one reusable 3D shape."""
 
     def __init__(self, vertices, indices=None):
+        self.raw_vertices = np.asarray(vertices, dtype=np.float32).reshape(-1, 8)
+        self.raw_indices = (
+            np.asarray(indices, dtype=np.uint32).ravel()
+            if indices is not None
+            else np.arange(len(self.raw_vertices), dtype=np.uint32)
+        )
         self.vao = GL.glGenVertexArrays(1)
         self.vbo = GL.glGenBuffers(1)
         self.ebo = None
@@ -235,6 +241,33 @@ class Mesh:
             GL.glDrawElements(GL.GL_TRIANGLES, self.count, GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
         else:
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, self.count)
+
+
+def merge_transformed_meshes(mesh_transforms):
+    """Merges a list of (Mesh, glm.mat4) into one single indexed VAO for fast batched rendering."""
+    all_verts = []
+    all_idxs = []
+    v_offset = 0
+    for mesh, m4 in mesh_transforms:
+        v = mesh.raw_vertices
+        # Convert column-major glm.mat4 to NumPy (4, 4)
+        mat = np.array([[m4[c][r] for c in range(4)] for r in range(4)], dtype=np.float32)
+        rot3 = mat[:3, :3]
+        norm_mat = np.linalg.inv(rot3).T
+
+        pos = v[:, :3] @ rot3.T + mat[:3, 3]
+        nrm = v[:, 3:6] @ norm_mat.T
+        nlen = np.maximum(1e-6, np.linalg.norm(nrm, axis=1, keepdims=True))
+        nrm = nrm / nlen
+
+        out_v = np.concatenate([pos, nrm, v[:, 6:8]], axis=1).astype(np.float32)
+        all_verts.append(out_v)
+        all_idxs.append(mesh.raw_indices + v_offset)
+        v_offset += len(v)
+
+    merged_v = np.concatenate(all_verts, axis=0).ravel()
+    merged_i = np.concatenate(all_idxs, axis=0)
+    return Mesh(merged_v, merged_i)
 
 
 CUBE_VERTICES = np.array([
@@ -340,6 +373,243 @@ def make_sphere_mesh(rings=16, sectors=24):
             a = r * stride + s
             b = (r + 1) * stride + s
             idxs.extend([a, b, b + 1, a, b + 1, a + 1])
+
+    return Mesh(np.array(verts, dtype=np.float32), np.array(idxs, dtype=np.uint32))
+
+
+def make_lathe_mesh(profile, sectors=28):
+    """Smooth surface-of-revolution mesh around Y-axis with analytical normals.
+
+    `profile`: list of (y, rx, rz) tuples ordered from bottom (y=-0.5) to top (y=+0.5).
+      - rx controls forward/back half-depth (X), rz controls left/right half-width (Z).
+    """
+    n_rings = len(profile)
+    verts = []
+    idxs = []
+
+    # Finite-difference slopes drx/dy, drz/dy for exact smooth normals
+    slopes = []
+    for i in range(n_rings):
+        i0 = max(0, i - 1)
+        i1 = min(n_rings - 1, i + 1)
+        dy = max(1e-5, profile[i1][0] - profile[i0][0])
+        drx = (profile[i1][1] - profile[i0][1]) / dy
+        drz = (profile[i1][2] - profile[i0][2]) / dy
+        slopes.append((drx, drz))
+
+    for i, (y, rx, rz) in enumerate(profile):
+        v = (y + 0.5)
+        drx, drz = slopes[i]
+        for s in range(sectors + 1):
+            u = s / sectors
+            th = u * 2.0 * math.pi
+            ct, st = math.cos(th), math.sin(th)
+            px, pz = rx * ct, rz * st
+
+            # Ty = (drx*ct, 1, drz*st), Tth = (-rx*st, 0, rz*ct) -> N = Ty x Tth
+            nx = rz * ct
+            ny = -(drx * rz * ct * ct + drz * rx * st * st)
+            nz = rx * st
+            nlen = max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
+            verts.extend([px, y, pz, nx / nlen, ny / nlen, nz / nlen, u, v])
+
+    stride = sectors + 1
+    for i in range(n_rings - 1):
+        for s in range(sectors):
+            a = i * stride + s
+            b = (i + 1) * stride + s
+            idxs.extend([a, b, b + 1, a, b + 1, a + 1])
+
+    # Top and bottom end caps
+    for end_idx, ny in ((n_rings - 1, 1.0), (0, -1.0)):
+        y, rx, rz = profile[end_idx]
+        if rx < 1e-4 and rz < 1e-4:
+            continue
+        c_idx = len(verts) // 8
+        verts.extend([0.0, y, 0.0, 0.0, ny, 0.0, 0.5, 0.5])
+        for s in range(sectors + 1):
+            th = (s / sectors) * 2.0 * math.pi
+            cx, cz = rx * math.cos(th), rz * math.sin(th)
+            verts.extend([cx, y, cz, 0.0, ny, 0.0, 0.5 + cx, 0.5 + cz])
+        for s in range(sectors):
+            if ny > 0:
+                idxs.extend([c_idx, c_idx + s + 2, c_idx + s + 1])
+            else:
+                idxs.extend([c_idx, c_idx + s + 1, c_idx + s + 2])
+
+    return Mesh(np.array(verts, dtype=np.float32), np.array(idxs, dtype=np.uint32))
+
+
+def make_torso_mesh(sectors=28):
+    """Athletic V-tapered martial-arts torso (unit bounds y in [-0.5, 0.5])."""
+    profile = [
+        (-0.50, 0.36, 0.38),  # Lower waist / obliques
+        (-0.34, 0.37, 0.39),  # Taut midriff / abs
+        (-0.14, 0.41, 0.43),  # Lower ribcage
+        ( 0.08, 0.47, 0.48),  # Latissimus swell
+        ( 0.28, 0.50, 0.52),  # Full pectoral chest & broad lats
+        ( 0.42, 0.45, 0.50),  # Upper chest / clavicles
+        ( 0.50, 0.32, 0.36),  # Trapezius / base of neck
+    ]
+    return make_lathe_mesh(profile, sectors=sectors)
+
+
+def make_cranium_mesh(sectors=28):
+    """Anatomical human head/hood contour (tapered jaw/chin -> cheekbones -> dome)."""
+    profile = [
+        (-0.50, 0.22, 0.18),  # Chin / base of jaw
+        (-0.36, 0.38, 0.33),  # Jawline / mandible
+        (-0.16, 0.47, 0.43),  # Cheekbones / mid-face
+        ( 0.04, 0.50, 0.47),  # Brow ridge / temples
+        ( 0.24, 0.49, 0.46),  # Forehead / parietal skull
+        ( 0.40, 0.40, 0.38),  # Upper cranium
+        ( 0.50, 0.16, 0.15),  # Crown
+    ]
+    return make_lathe_mesh(profile, sectors=sectors)
+
+
+def make_limb_mesh(kind="bicep", sectors=24):
+    """Sculpted muscular limb segment: y=+0.5 is proximal joint, y=-0.5 is distal joint."""
+    if kind == "bicep":
+        profile = [
+            (-0.50, 0.35, 0.34),  # Elbow tendon (distal)
+            (-0.28, 0.44, 0.41),  # Lower bicep/tricep
+            (-0.02, 0.52, 0.47),  # Peak bicep belly + tricep horseshoe
+            ( 0.25, 0.50, 0.48),  # Upper bicep / deltoid tie-in
+            ( 0.50, 0.44, 0.44),  # Shoulder insertion (proximal)
+        ]
+    elif kind == "forearm":
+        profile = [
+            (-0.50, 0.31, 0.34),  # Wrist (distal)
+            (-0.22, 0.36, 0.38),  # Mid forearm shaft
+            ( 0.12, 0.48, 0.46),  # Brachioradialis muscle swell
+            ( 0.36, 0.49, 0.47),  # Upper forearm flexors
+            ( 0.50, 0.41, 0.41),  # Elbow hinge (proximal)
+        ]
+    elif kind == "thigh":
+        profile = [
+            (-0.50, 0.36, 0.36),  # Knee insertion (distal)
+            (-0.24, 0.44, 0.43),  # Vastus medialis / lower quad teardrop
+            ( 0.06, 0.51, 0.49),  # Mid quadriceps & hamstring sweep
+            ( 0.32, 0.52, 0.51),  # Upper thigh / glute tie-in
+            ( 0.50, 0.46, 0.47),  # Hip socket (proximal)
+        ]
+    else:  # "calf"
+        profile = [
+            (-0.50, 0.29, 0.29),  # Ankle / Achilles tendon (distal)
+            (-0.22, 0.35, 0.34),  # Lower shin
+            ( 0.10, 0.49, 0.46),  # Gastrocnemius calf muscle peak
+            ( 0.34, 0.47, 0.45),  # Upper shin / tibial plateau
+            ( 0.50, 0.40, 0.40),  # Knee joint (proximal)
+        ]
+    return make_lathe_mesh(profile, sectors=sectors)
+
+
+def make_bevel_box_mesh(bevel=0.14, subdiv=6):
+    """Chamfered/rounded unit box [-0.5, 0.5]^3 that catches crisp specular edge highlights."""
+    b = max(0.02, min(0.45, bevel))
+    h = 0.5 - b
+    verts = []
+    idxs = []
+
+    # 6 cube faces: (normal_axis, sign, u_axis, v_axis, flip_winding)
+    faces = [
+        (2,  1.0, 0, 1, False),  # +Z
+        (2, -1.0, 0, 1, True),   # -Z
+        (0,  1.0, 2, 1, True),   # +X
+        (0, -1.0, 2, 1, False),  # -X
+        (1,  1.0, 0, 2, True),   # +Y
+        (1, -1.0, 0, 2, False),  # -Y
+    ]
+    stride = subdiv + 1
+    for ax_n, sgn, ax_u, ax_v, flip in faces:
+        base = len(verts) // 8
+        for iv in range(stride):
+            tv = iv / subdiv
+            cv = -0.5 + tv
+            for iu in range(stride):
+                tu = iu / subdiv
+                cu = -0.5 + tu
+                p = [0.0, 0.0, 0.0]
+                p[ax_n] = 0.5 * sgn
+                p[ax_u] = cu
+                p[ax_v] = cv
+
+                c = [max(-h, min(h, p[k])) for k in range(3)]
+                dx, dy, dz = p[0] - c[0], p[1] - c[1], p[2] - c[2]
+                dl = max(1e-6, math.sqrt(dx * dx + dy * dy + dz * dz))
+                nx, ny, nz = dx / dl, dy / dl, dz / dl
+                vx, vy, vz = c[0] + b * nx, c[1] + b * ny, c[2] + b * nz
+                verts.extend([vx, vy, vz, nx, ny, nz, tu, tv])
+
+        for iv in range(subdiv):
+            for iu in range(subdiv):
+                a = base + iv * stride + iu
+                d = base + (iv + 1) * stride + iu
+                if flip:
+                    idxs.extend([a, d, d + 1, a, d + 1, a + 1])
+                else:
+                    idxs.extend([a, a + 1, d + 1, a, d + 1, d])
+
+    return Mesh(np.array(verts, dtype=np.float32), np.array(idxs, dtype=np.uint32))
+
+
+def make_curved_plate_mesh(arc_deg=136.0, thickness=0.10, top_taper=0.90, bot_taper=0.76, crown=0.06, seg_u=16, seg_v=8):
+    """Curved 3D armor shell centered on +X (wraps around face/shoulders/forearms/shins)."""
+    half_arc = math.radians(arc_deg * 0.5)
+    r_out = 0.5
+    r_in = max(0.15, r_out - thickness)
+    verts = []
+    idxs = []
+
+    def sample(iu, iv, radius):
+        u = iu / seg_u
+        v = iv / seg_v
+        y = -0.5 + v
+        taper = bot_taper * (1.0 - v) + top_taper * v + crown * math.sin(v * math.pi)
+        ang = (u - 0.5) * 2.0 * half_arc * taper
+        ca, sa = math.cos(ang), math.sin(ang)
+        return radius * ca, y, radius * sa, ca, 0.0, sa, u, v
+
+    stride = seg_u + 1
+    # Outer shell (+normal)
+    b_out = len(verts) // 8
+    for iv in range(seg_v + 1):
+        for iu in range(stride):
+            px, py, pz, nx, ny, nz, u, v = sample(iu, iv, r_out)
+            verts.extend([px, py, pz, nx, ny, nz, u, v])
+    for iv in range(seg_v):
+        for iu in range(seg_u):
+            a = b_out + iv * stride + iu
+            d = b_out + (iv + 1) * stride + iu
+            idxs.extend([a, d, d + 1, a, d + 1, a + 1])
+
+    # Inner shell (-normal)
+    b_in = len(verts) // 8
+    for iv in range(seg_v + 1):
+        for iu in range(stride):
+            px, py, pz, nx, ny, nz, u, v = sample(iu, iv, r_in)
+            verts.extend([px, py, pz, -nx, -ny, -nz, u, v])
+    for iv in range(seg_v):
+        for iu in range(seg_u):
+            a = b_in + iv * stride + iu
+            d = b_in + (iv + 1) * stride + iu
+            idxs.extend([a, a + 1, d + 1, a, d + 1, d])
+
+    # Top and bottom rim strips
+    for iv, ny_rim, flip in ((seg_v, 1.0, False), (0, -1.0, True)):
+        b_rim = len(verts) // 8
+        for iu in range(stride):
+            ox, oy, oz, _, _, _, u, _ = sample(iu, iv, r_out)
+            ix, iy, iz, _, _, _, _, _ = sample(iu, iv, r_in)
+            verts.extend([ox, oy, oz, 0.0, ny_rim, 0.0, u, 1.0])
+            verts.extend([ix, iy, iz, 0.0, ny_rim, 0.0, u, 0.0])
+        for iu in range(seg_u):
+            k = b_rim + iu * 2
+            if flip:
+                idxs.extend([k, k + 2, k + 3, k, k + 3, k + 1])
+            else:
+                idxs.extend([k, k + 1, k + 3, k, k + 3, k + 2])
 
     return Mesh(np.array(verts, dtype=np.float32), np.array(idxs, dtype=np.uint32))
 
