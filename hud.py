@@ -69,6 +69,7 @@ _FONT = {
     "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
     ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
     "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+    "&": ("01100", "10010", "10100", "01000", "10101", "10010", "01101"),
     "=": ("00000", "11111", "00000", "11111", "00000", "00000", "00000"),
     "?": ("01110", "10001", "00010", "00100", "00100", "00000", "00100"),
     "'": ("00100", "00100", "00000", "00000", "00000", "00000", "00000"),
@@ -89,6 +90,7 @@ NINJA_STATS = {
     "subzero":  (0.86, 0.82, 0.96, "LIN KUEI"),
     "reptile":  (0.78, 0.96, 0.86, "ZATERRA"),
     "ermac":    (0.90, 0.78, 0.98, "OUTWORLD"),
+    "raiden":   (0.92, 0.90, 1.00, "EARTHREALM"),
 }
 
 
@@ -232,26 +234,35 @@ class ArcadeHUD:
 
         cx, cy = x + size * 0.5, y + size * 0.52
         r = size * 0.34
+        cowl_c = (0.10, 0.11, 0.15) if arch == "raiden" else sc
         # Dark hood silhouette
-        self._rect(cx - r, cy - r * 0.95, r * 2.0, r * 1.85, (*sc, 1.0))
-        self._rect(cx - r * 0.82, cy - r * 1.10, r * 1.64, r * 0.22, (*(ac if arch == "ermac" else sc), 1.0))
+        self._rect(cx - r, cy - r * 0.95, r * 2.0, r * 1.85, (*cowl_c, 1.0))
+        if arch != "raiden":
+            self._rect(cx - r * 0.82, cy - r * 1.10, r * 1.64, r * 0.22, (*(ac if arch == "ermac" else cowl_c), 1.0))
 
-        # Exposed brow skin strip + glowing ninja eyes
+        # Exposed brow skin strip + glowing eyes
         skin_c = (0.38, 0.78, 0.35, 1.0) if arch == "reptile" else (0.85, 0.66, 0.52, 1.0)
-        self._rect(cx - r * 0.72, cy - r * 0.38, r * 1.44, r * 0.38, skin_c)
+        self._rect(cx - r * 0.72, cy - r * 0.38, r * 1.44, r * (1.10 if arch == "raiden" else 0.38), skin_c)
         self._rect(cx - r * 0.56, cy - r * 0.25, r * 0.38, r * 0.16, (*ec, 1.0))
         self._rect(cx + r * 0.18, cy - r * 0.25, r * 0.38, r * 0.16, (*ec, 1.0))
         if arch == "subzero":
             # Sub-Zero eye scar!
             self._rect(cx + r * 0.34, cy - r * 0.36, 2.2, r * 0.40, (0.85, 0.16, 0.16, 1.0))
 
-        # Colored V-Menpo Respirator Mask + Gunmetal Center Grille!
-        self._rect(cx - r * 0.76, cy + r * 0.02, r * 1.52, r * 0.78, (*ac, 1.0))
-        self._tri(cx - r * 0.76, cy + r * 0.80, cx, cy + r * 1.05, cx + r * 0.76, cy + r * 0.80, (*ac, 1.0))
-        self._rect(cx - r * 0.22, cy + r * 0.04, r * 0.44, r * 0.82, (0.28, 0.30, 0.36, 1.0))
-        for vy in (0.20, 0.42, 0.64):
-            self._rect(cx - r * 0.58, cy + r * vy, r * 0.26, 2.2, (0.08, 0.08, 0.10, 1.0))
-            self._rect(cx + r * 0.32, cy + r * vy, r * 0.26, 2.2, (0.08, 0.08, 0.10, 1.0))
+        if arch == "raiden":
+            # Raiden's Conical Woven Straw Hat (Sugegasa) + Stern Mouth + Cobalt Collar!
+            self._rect(cx - r * 0.28, cy + r * 0.32, r * 0.56, 2.2, (0.45, 0.26, 0.22, 1.0))
+            self._rect(cx - r * 0.92, cy + r * 0.68, r * 1.84, r * 0.32, (*ac, 1.0))
+            self._tri(cx - r * 1.32, cy - r * 0.42, cx, cy - r * 1.22, cx + r * 1.32, cy - r * 0.42, (0.82, 0.68, 0.38, 1.0))
+            self._rect(cx - r * 1.30, cy - r * 0.44, r * 2.60, 3.0, (0.95, 0.78, 0.26, 1.0))
+        else:
+            # Colored V-Menpo Respirator Mask + Gunmetal Center Grille!
+            self._rect(cx - r * 0.76, cy + r * 0.02, r * 1.52, r * 0.78, (*ac, 1.0))
+            self._tri(cx - r * 0.76, cy + r * 0.80, cx, cy + r * 1.05, cx + r * 0.76, cy + r * 0.80, (*ac, 1.0))
+            self._rect(cx - r * 0.22, cy + r * 0.04, r * 0.44, r * 0.82, (0.28, 0.30, 0.36, 1.0))
+            for vy in (0.20, 0.42, 0.64):
+                self._rect(cx - r * 0.58, cy + r * vy, r * 0.26, 2.2, (0.08, 0.08, 0.10, 1.0))
+                self._rect(cx + r * 0.32, cy + r * vy, r * 0.26, 2.2, (0.08, 0.08, 0.10, 1.0))
 
     def _draw_stage_diorama(self, x: float, y: float, w: float, h: float, stage_key: str, now: float):
         """Draws a live animated 2D mini-diorama preview banner inside each Arena Card!"""
@@ -284,6 +295,21 @@ class ArcadeHUD:
             for bi, bx in enumerate((0.20, 0.42, 0.65, 0.82)):
                 by = y + h * 0.82 - 4.0 * abs(math.sin(now * 3.5 + bi))
                 self._diamond(x + w * bx, by, 4.5, 3.5, (0.65, 1.0, 0.55, 0.95))
+
+        elif stage_key == "sky_temple":
+            self._rect_vgrad(x, y, w, h, (0.10, 0.14, 0.36, 1.0), (0.26, 0.22, 0.44, 1.0))
+            # Rotating Golden Raijin Drum Halo + Twin Obelisks + Flickering Cyan Lightning!
+            cx_m, cy_m = x + w * 0.5, y + h * 0.40
+            self._diamond(cx_m, cy_m, 16.0, 16.0, (0.95, 0.78, 0.25, 0.92))
+            self._diamond(cx_m, cy_m, 11.0, 11.0, (0.12, 0.16, 0.38, 0.96))
+            for ox in (0.24, 0.76):
+                px = x + w * ox
+                self._rect(px - 2.5, y + h * 0.22, 5.0, h * 0.48, (0.88, 0.88, 0.96, 1.0))
+                self._diamond(px, y + h * 0.20, 4.5, 4.5, (0.55, 0.94, 1.0, 1.0))
+                if math.sin(now * 16.0 + ox * 5.0) > -0.4:
+                    self._tri(px, y + h * 0.22, cx_m, cy_m - 2.0, cx_m, cy_m + 2.0, (0.55, 0.94, 1.0, 0.85))
+            self._rect(x + 8, y + h * 0.70, w - 16, 6.0, (0.94, 0.92, 0.98, 1.0))
+            self._rect_vgrad(x + 2, y + h * 0.78, w - 4, h * 0.20, (0.35, 0.58, 0.95, 0.75), (0.16, 0.22, 0.48, 0.95))
 
         else:  # frost_shrine
             self._rect_vgrad(x, y, w, h, (0.05, 0.14, 0.28, 1.0), (0.12, 0.32, 0.48, 1.0))
@@ -431,7 +457,7 @@ class ArcadeHUD:
             self._draw_ai_brain_panel(width, height, ai_ctrl)
 
         snd_tag = "MUTED" if muted else "ON"
-        hint = f"[M] MENU  [F/G/R] HIT  [H] ORB  [E] SIGNATURE  [T] X-RAY  [0] AUDIO:{snd_tag}  [B] AI  [X] BOXES  [V] SHADER"
+        hint = f"[M] MENU  [F/G/R] HIT  [H] ORB  [Q/L1] ARCANE  [E/R1] SIG  [T] X-RAY  [0] AUDIO:{snd_tag}  [B] AI  [X] BOX  [V] SHADER"
         self._draw_footer_bar(width, height, hint)
 
         self._flush(width, height)
@@ -569,15 +595,19 @@ class ArcadeHUD:
             self._rect_vgrad(bx, sy + 1, bw * sval, 11, (*[min(1.0, c + 0.22) for c in ac], 1.0), (*ac, 0.95))
             self._border(bx, sy + 1, bw, 11, 1.0, (0.45, 0.50, 0.65, 0.85))
 
-        # Special & Signature Move Callout Boxes
-        self._rect(x + 14, y + 198, w - 28, 1.5, (*ac, 0.55))
-        self._text(x + 14, y + 208, "SIGNATURE ARSENAL", 1.32, (0.96, 0.86, 0.48, 1.0), shadow=False)
-        parts = info["powers"].split("   ")
-        for li, ptxt in enumerate(parts):
-            by = y + 228 + li * 34
-            self._rect(x + 14, by, w - 28, 26, (0.08, 0.09, 0.15, 0.92))
-            self._border(x + 14, by, w - 28, 26, 1.2, (*ac, 0.7))
-            self._text(x + 22, by + 8, ptxt, 1.26, (0.94, 0.95, 0.98, 1.0), shadow=False)
+        # Special, Signature & L1 Arcane Move Callout Boxes
+        self._rect(x + 14, y + 194, w - 28, 1.5, (*ac, 0.55))
+        self._text(x + 14, y + 202, "ELEMENTAL & ARCANE ARSENAL", 1.24, (0.96, 0.86, 0.48, 1.0), shadow=False)
+        moves_list = list(info["powers"].split("   "))
+        if info.get("arcane_label"):
+            moves_list.append(info["arcane_label"])
+        for li, ptxt in enumerate(moves_list):
+            by = y + 220 + li * 29
+            is_arc = li == 2
+            self._rect(x + 14, by, w - 28, 24, (0.10, 0.12, 0.22, 0.95) if is_arc else (0.08, 0.09, 0.15, 0.92))
+            self._border(x + 14, by, w - 28, 24, 1.4 if is_arc else 1.1, (*ac, 0.95 if is_arc else 0.68))
+            t_c = (1.0, 0.92, 0.52, 1.0) if is_arc else (0.94, 0.95, 0.98, 1.0)
+            self._text(x + 20, by + 7, ptxt, 1.18, t_c, shadow=False)
 
     def draw_char_select_overlay(
         self, width: int, height: int,
@@ -597,10 +627,10 @@ class ArcadeHUD:
         r1 = NINJA_ROSTER[p1_idx]
         r2 = NINJA_ROSTER[p2_idx]
 
-        # Left & Right Dossier Side Panels framing the live 3D Ninjas in the center!
+        # Left & Right Dossier Side Panels framing the live 3D Fighters in the center!
         dos_w = min(272.0, width * 0.225)
-        dos_h = 306.0
-        dos_y = 104.0
+        dos_h = 318.0
+        dos_y = 100.0
         if width >= 960:
             self._draw_fighter_dossier(20.0, dos_y, dos_w, dos_h, "PLAYER 1", r1, selecting_slot == 1, now)
             self._draw_fighter_dossier(width - dos_w - 20.0, dos_y, dos_w, dos_h, "PLAYER 2", r2, selecting_slot == 2, now)
@@ -611,13 +641,14 @@ class ArcadeHUD:
         self._diamond(vcx, vcy, 23.0, 17.0, (0.12, 0.06, 0.10, 0.96))
         self._text_centered(vcx, vcy - 7, "VS", 2.2, (1.0, 0.84, 0.24, 1.0))
 
-        # Bottom 4-Ninja Roster Cards
-        total_w = min(width - 48.0, 1140.0)
-        gap = 14.0
-        card_w = (total_w - gap * 3.0) / 4.0
-        card_h = 152.0
+        # Bottom 5-Fighter Roster Cards
+        n_chars = len(NINJA_ROSTER)
+        total_w = min(width - 40.0, 1220.0)
+        gap = 12.0
+        card_w = (total_w - gap * (n_chars - 1)) / n_chars
+        card_h = 158.0
         start_x = (width - total_w) * 0.5
-        cy = height - card_h - 40.0
+        cy = height - card_h - 38.0
         active_idx = p1_idx if selecting_slot == 1 else p2_idx
 
         for idx, info in enumerate(NINJA_ROSTER):
@@ -628,23 +659,26 @@ class ArcadeHUD:
             is_cur = (idx == active_idx)
             self._ornate_panel(cx, cy, card_w, card_h, ac, active=is_cur, alpha=0.93)
 
-            # Stylized Ninja Mask Portrait inside each card!
-            self._draw_ninja_emblem(cx + 12, cy + 14, 54.0, info)
-            self._text(cx + 76, cy + 16, info["name"], 2.15, (*[min(1.0, c + 0.25) for c in ac], 1.0))
-            self._text(cx + 76, cy + 40, info["title"], 1.24, (0.86, 0.90, 0.96, 1.0), shadow=False)
+            # Stylized Portrait Emblem inside each card (Ninja Menpo OR Raiden Straw Hat!)
+            self._draw_ninja_emblem(cx + 10, cy + 12, 46.0, info)
+            self._text(cx + 64, cy + 14, info["name"], 1.85, (*[min(1.0, c + 0.25) for c in ac], 1.0))
+            self._text(cx + 64, cy + 34, info["title"], 1.06, (0.86, 0.90, 0.96, 1.0), shadow=False)
             _, _, _, clan = NINJA_STATS.get(info["archetype"], (0, 0, 0, ""))
-            self._text(cx + 76, cy + 56, f"CLAN: {clan}", 1.18, (0.95, 0.84, 0.48, 0.95), shadow=False)
+            self._text(cx + 64, cy + 48, f"REALM: {clan}" if info["archetype"] == "raiden" else f"CLAN: {clan}", 1.04, (0.95, 0.84, 0.48, 0.95), shadow=False)
 
-            parts = info["powers"].split("   ")
+            parts = list(info["powers"].split("   "))
+            if info.get("arcane_label"):
+                parts.append(info["arcane_label"])
             for li, ptxt in enumerate(parts):
-                self._text(cx + 12, cy + 78 + li * 17, ptxt, 1.18, (0.86, 0.90, 0.96, 0.95), shadow=False)
+                l_col = (1.0, 0.92, 0.50, 0.98) if li == 2 else (0.86, 0.90, 0.96, 0.95)
+                self._text(cx + 10, cy + 68 + li * 16, ptxt, 1.05, l_col, shadow=False)
 
             if idx == p1_idx:
-                self._rect(cx + 12, cy + card_h - 28, 52, 18, (1.0, 0.78, 0.14, 1.0))
-                self._text_centered(cx + 38, cy + card_h - 24, "P1", 1.45, (0.06, 0.06, 0.10, 1.0), shadow=False)
+                self._rect(cx + 10, cy + card_h - 26, 48, 17, (1.0, 0.78, 0.14, 1.0))
+                self._text_centered(cx + 34, cy + card_h - 22, "P1", 1.38, (0.06, 0.06, 0.10, 1.0), shadow=False)
             if idx == p2_idx:
-                self._rect(cx + card_w - 64, cy + card_h - 28, 52, 18, (0.20, 0.82, 1.0, 1.0))
-                self._text_centered(cx + card_w - 38, cy + card_h - 24, "P2", 1.45, (0.06, 0.06, 0.10, 1.0), shadow=False)
+                self._rect(cx + card_w - 58, cy + card_h - 26, 48, 17, (0.20, 0.82, 1.0, 1.0))
+                self._text_centered(cx + card_w - 34, cy + card_h - 22, "P2", 1.38, (0.06, 0.06, 0.10, 1.0), shadow=False)
 
         self._draw_footer_bar(
             width, height,
@@ -680,13 +714,14 @@ class ArcadeHUD:
         p2_str = f"P2: {r2['name']}"
         self._text(mx + mw - self.text_width(p2_str, 1.55) - 16, my + 11, p2_str, 1.55, (*[min(1.0, c + 0.22) for c in r2["armor"]], 1.0))
 
-        # Bottom Row of 3 Matching Arena Showcase Cards!
-        total_w = min(width - 56.0, 1140.0)
-        gap = 18.0
-        card_w = (total_w - gap * 2.0) / 3.0
-        card_h = 178.0
+        # Bottom Row of 4 Matching Arena Showcase Cards!
+        n_maps = len(STAGE_ROSTER)
+        total_w = min(width - 44.0, 1220.0)
+        gap = 14.0
+        card_w = (total_w - gap * (n_maps - 1)) / n_maps
+        card_h = 176.0
         start_x = (width - total_w) * 0.5
-        cy = height - card_h - 40.0
+        cy = height - card_h - 38.0
 
         for idx, stg in enumerate(STAGE_ROSTER):
             cx = start_x + idx * (card_w + gap)
@@ -697,23 +732,23 @@ class ArcadeHUD:
             self._ornate_panel(cx, cy, card_w, card_h, acc, active=is_cur, alpha=0.93)
 
             # Animated 2D Stage Diorama Banner inside top of card!
-            self._draw_stage_diorama(cx + 12, cy + 12, card_w - 24, 58.0, stg["key"], now)
+            self._draw_stage_diorama(cx + 10, cy + 12, card_w - 20, 56.0, stg["key"], now)
 
             t_col = (*[min(1.0, c + 0.22) for c in acc], 1.0)
-            self._text(cx + 14, cy + 78, stg["name"], 2.15, t_col)
-            self._text(cx + 14, cy + 101, stg["subtitle"], 1.28, (0.88, 0.91, 0.97, 1.0), shadow=False)
+            self._text(cx + 12, cy + 76, stg["name"], 1.90, t_col)
+            self._text(cx + 12, cy + 98, stg["subtitle"], 1.12, (0.88, 0.91, 0.97, 1.0), shadow=False)
 
             # Graphics showcase tag + Stage Hazard badge
             gfx_short = stg["gfx_features"].split("  |  ")
-            self._text(cx + 14, cy + 121, f"{gfx_short[0]} | {gfx_short[1]}", 1.12, (0.76, 0.84, 0.94, 0.95), shadow=False)
+            self._text(cx + 12, cy + 118, f"{gfx_short[0]} | {gfx_short[1]}", 1.00, (0.76, 0.84, 0.94, 0.95), shadow=False)
 
-            self._rect(cx + 12, cy + card_h - 32, card_w - 24, 20, (acc[0] * 0.24, acc[1] * 0.24, acc[2] * 0.24, 0.95))
-            self._border(cx + 12, cy + card_h - 32, card_w - 24, 20, 1.0, (*acc, 0.8))
-            self._text_centered(cx + card_w * 0.5, cy + card_h - 26, stg["hazard"], 1.18, (*acc, 1.0), shadow=False)
+            self._rect(cx + 10, cy + card_h - 30, card_w - 20, 20, (acc[0] * 0.24, acc[1] * 0.24, acc[2] * 0.24, 0.95))
+            self._border(cx + 10, cy + card_h - 30, card_w - 20, 20, 1.0, (*acc, 0.8))
+            self._text_centered(cx + card_w * 0.5, cy + card_h - 24, stg["hazard"], 1.05, (*acc, 1.0), shadow=False)
 
             if is_cur:
-                self._rect(cx + card_w - 78, cy + 16, 60, 18, (*acc, 1.0))
-                self._text_centered(cx + card_w - 48, cy + 20, "ACTIVE", 1.30, (0.05, 0.05, 0.09, 1.0), shadow=False)
+                self._rect(cx + card_w - 72, cy + 16, 56, 17, (*acc, 1.0))
+                self._text_centered(cx + card_w - 44, cy + 20, "ACTIVE", 1.22, (0.05, 0.05, 0.09, 1.0), shadow=False)
 
         self._draw_footer_bar(
             width, height,

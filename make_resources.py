@@ -623,20 +623,113 @@ def make_frost_skybox(rng):
         _save_rgb(np.stack([r, g, b], axis=-1), fname)
 
 
+def make_temple_marble(rng):
+    """512px imperial white-violet Sky Temple marble slabs with inlaid gold Kintsugi veins & rain sheen."""
+    s = 512
+    y, x = np.mgrid[0:s, 0:s]
+    macro = _fbm(s, rng, octaves=(6, 12, 24, 48, 96), persistence=0.58)
+    micro = _fbm(s, rng, octaves=(64, 128, 256), persistence=0.60)
+
+    # Large imperial stone tiles + flowing marble mineral veins + gold inlays
+    tile_h, tile_w = s // 2, s // 2
+    dy_e = np.minimum(y % tile_h, tile_h - (y % tile_h)).astype(np.float32)
+    dx_e = np.minimum(x % tile_w, tile_w - (x % tile_w)).astype(np.float32)
+    d_joint = np.minimum(dy_e, dx_e)
+    bevel = np.clip((d_joint - 3.0) / 8.0, 0.0, 1.0)
+    grout = d_joint < 3.5
+
+    vein_wave = np.abs(np.sin(x * 0.018 + y * 0.012 + 3.4 * macro))
+    violet_vein = np.exp(-((vein_wave) / 0.085) ** 1.5)
+    gold_inlay = np.exp(-((np.abs(np.cos(x * 0.014 - y * 0.019 + 2.9 * macro))) / 0.022) ** 1.8)
+
+    base = (196.0 + 26.0 * macro + 8.0 * micro) * (0.62 + 0.38 * bevel)
+    r = base * (0.98 - 0.16 * violet_vein) + 52.0 * gold_inlay
+    g = base * (0.97 - 0.22 * violet_vein) + 32.0 * gold_inlay
+    b = base * (1.03 - 0.05 * violet_vein) - 38.0 * gold_inlay
+
+    # Ornate imperial gold-bronze curb border along terrace edges
+    trim = (y < 36) | (y > s - 36)
+    fret = np.sin(x * (2.0 * math.pi / 32.0)) * np.cos(y * (2.0 * math.pi / 16.0))
+    gold_b = 188.0 + 36.0 * fret + 10.0 * micro
+    r[trim] = gold_b[trim] * 1.12
+    g[trim] = gold_b[trim] * 0.88
+    b[trim] = gold_b[trim] * 0.38
+
+    _save_rgb(np.stack([r, g, b], axis=-1), "temple_marble_diffuse.png")
+
+    spec = 185.0 + 55.0 * gold_inlay - 45.0 * grout + 18.0 * micro
+    spec[trim] = 228.0 + 22.0 * fret[trim]
+    _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "temple_marble_specular.png")
+
+    height = bevel * 1.15 - 0.40 * grout + 0.14 * gold_inlay + 0.06 * micro
+    height[trim] = 1.50 + 0.34 * fret[trim]
+    _save_normal_map(height, strength=2.7, filename="temple_marble_normal.png")
+
+
+def make_sky_temple_skybox(rng):
+    """6-face 512px High-Altitude Raiden Sky Temple Thunderhead Sea-of-Clouds Skybox!"""
+    s = 512
+    faces = ["sky_temple_px.png", "sky_temple_nx.png", "sky_temple_py.png", "sky_temple_ny.png", "sky_temple_pz.png", "sky_temple_nz.png"]
+    lin = np.linspace(-1.0, 1.0, s, dtype=np.float32)
+    uu, vv = np.meshgrid(lin, -lin)
+    face_dirs = [
+        (np.ones_like(uu), vv, -uu), (-np.ones_like(uu), vv, uu),
+        (uu, np.ones_like(uu), -vv), (uu, -np.ones_like(uu), vv),
+        (uu, vv, np.ones_like(uu)), (-uu, vv, -np.ones_like(uu)),
+    ]
+    cloud_fbm = _fbm(s, rng, octaves=(4, 8, 16, 32, 64), persistence=0.60)
+    bolt_fbm = _fbm(s, rng, octaves=(12, 24, 48, 96), persistence=0.64)
+
+    for fname, (dx, dy, dz) in zip(faces, face_dirs):
+        norm = np.sqrt(dx * dx + dy * dy + dz * dz)
+        nx, ny, nz = dx / norm, dy / norm, dz / norm
+        up_t = np.clip(ny, 0.0, 1.0)
+        az = np.arctan2(nz, nx)
+
+        # Deep electric twilight indigo zenith -> warm amber-violet storm horizon
+        horiz = np.exp(-((ny - 0.06) / 0.24) ** 2)
+        r = 14.0 * up_t + 36.0 * (1.0 - up_t) + 78.0 * horiz
+        g = 20.0 * up_t + 42.0 * (1.0 - up_t) + 48.0 * horiz
+        b = 58.0 * up_t + 88.0 * (1.0 - up_t) + 72.0 * horiz
+
+        # Towering Cumulonimbus Supercell Clouds + Internal Cyan-Electric Glow!
+        supercell = np.clip((cloud_fbm + 0.22) * 1.45, 0.0, 1.0) * np.exp(-((ny - 0.18) / 0.42) ** 2)
+        inner_flash = np.exp(-((np.sin(az * 5.0 + 3.2 * bolt_fbm)) / 0.14) ** 2) * supercell
+        gold_rim = horiz * np.clip(1.0 - supercell * 0.65, 0.0, 1.0)
+
+        r = r * (1.0 - supercell * 0.65) + (28.0 * supercell + 145.0 * inner_flash + 95.0 * gold_rim)
+        g = g * (1.0 - supercell * 0.65) + (36.0 * supercell + 215.0 * inner_flash + 62.0 * gold_rim)
+        b = b * (1.0 - supercell * 0.65) + (68.0 * supercell + 255.0 * inner_flash + 40.0 * gold_rim)
+
+        # Endless swirling electrified sea of stormclouds below the floating temple!
+        below_mask = np.clip((-ny + 0.04) / 0.18, 0.0, 1.0)
+        sea_tex = 0.5 + 0.5 * cloud_fbm
+        sea_glow = np.exp(-((np.cos(az * 7.0 + 2.5 * bolt_fbm)) / 0.18) ** 2) * below_mask
+        sr = 22.0 + 34.0 * sea_tex + 95.0 * sea_glow
+        sg = 30.0 + 46.0 * sea_tex + 185.0 * sea_glow
+        sb = 56.0 + 78.0 * sea_tex + 245.0 * sea_glow
+        r = r * (1.0 - below_mask) + sr * below_mask
+        g = g * (1.0 - below_mask) + sg * below_mask
+        b = b * (1.0 - below_mask) + sb * below_mask
+
+        _save_rgb(np.stack([r, g, b], axis=-1), fname)
+
+
 def ensure_resources():
-    """Generate procedural textures, normal maps & 3 stage skyboxes if any are missing."""
+    """Generate procedural textures, normal maps & 4 stage skyboxes if any are missing."""
     os.makedirs(TEX_DIR, exist_ok=True)
     needed = [
         "pit_stone_diffuse.png", "pit_stone_specular.png", "pit_stone_normal.png",
         "pillar_diffuse.png", "pillar_specular.png", "pillar_normal.png",
         "deadpool_stone_diffuse.png", "deadpool_stone_specular.png", "deadpool_stone_normal.png",
         "glacier_ice_diffuse.png", "glacier_ice_specular.png", "glacier_ice_normal.png",
+        "temple_marble_diffuse.png", "temple_marble_specular.png", "temple_marble_normal.png",
         "ninja_armor_diffuse.png", "ninja_armor_specular.png", "ninja_armor_normal.png",
         "ninja_cloth_diffuse.png", "ninja_cloth_specular.png", "ninja_cloth_normal.png",
         "ninja_skin_diffuse.png", "ninja_skin_specular.png",
         "reptile_skin_diffuse.png", "reptile_skin_specular.png", "reptile_skin_normal.png",
         "dark_metal_diffuse.png", "dark_metal_specular.png",
-        "sky_nz.png", "sky_dp_nz.png", "sky_frost_nz.png",
+        "sky_nz.png", "sky_dp_nz.png", "sky_frost_nz.png", "sky_temple_nz.png",
     ]
     if all(os.path.exists(os.path.join(TEX_DIR, f)) for f in needed):
         return
@@ -650,6 +743,7 @@ def generate_all():
     make_pillar_stone(rng)
     make_deadpool_stone(rng)
     make_glacier_ice(rng)
+    make_temple_marble(rng)
     make_ninja_armor(rng)
     make_ninja_cloth(rng)
     make_ninja_skin(rng)
@@ -658,7 +752,8 @@ def generate_all():
     make_skybox_faces(rng)
     make_deadpool_skybox(rng)
     make_frost_skybox(rng)
-    print(f"[make_resources] Generated all 3 stage texture sets, normal maps & skyboxes in {TEX_DIR}")
+    make_sky_temple_skybox(rng)
+    print(f"[make_resources] Generated all 4 stage texture sets, normal maps & skyboxes in {TEX_DIR}")
 
 
 if __name__ == "__main__":

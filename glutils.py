@@ -713,7 +713,7 @@ class Framebuffer:
         self.height = max(1, int(height))
         self.fbo = None
         self.color_tex = None
-        self.rbo = None
+        self.depth_tex = None
         self._build_quad()
         self._allocate(self.width, self.height)
 
@@ -741,8 +741,7 @@ class Framebuffer:
     def _allocate(self, width, height):
         if self.fbo is not None:
             GL.glDeleteFramebuffers(1, [self.fbo])
-            GL.glDeleteTextures(1, [self.color_tex])
-            GL.glDeleteRenderbuffers(1, [self.rbo])
+            GL.glDeleteTextures(2, [self.color_tex, self.depth_tex])
 
         self.width = max(1, int(width))
         self.height = max(1, int(height))
@@ -764,13 +763,19 @@ class Framebuffer:
             GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, self.color_tex, 0
         )
 
-        self.rbo = GL.glGenRenderbuffers(1)
-        GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, self.rbo)
-        GL.glRenderbufferStorage(
-            GL.GL_RENDERBUFFER, GL.GL_DEPTH24_STENCIL8, self.width, self.height
+        # Sampleable 24-bit Depth + 8-bit Stencil Texture enables both Stencil Reflections AND Bokeh DoF!
+        self.depth_tex = GL.glGenTextures(1)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.depth_tex)
+        GL.glTexImage2D.wrappedOperation(
+            GL.GL_TEXTURE_2D, 0, GL.GL_DEPTH24_STENCIL8, self.width, self.height, 0,
+            GL.GL_DEPTH_STENCIL, GL.GL_UNSIGNED_INT_24_8, ctypes.c_void_p(0)
         )
-        GL.glFramebufferRenderbuffer(
-            GL.GL_FRAMEBUFFER, GL.GL_DEPTH_STENCIL_ATTACHMENT, GL.GL_RENDERBUFFER, self.rbo
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
+        GL.glFramebufferTexture2D(
+            GL.GL_FRAMEBUFFER, GL.GL_DEPTH_STENCIL_ATTACHMENT, GL.GL_TEXTURE_2D, self.depth_tex, 0
         )
 
         if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
@@ -793,8 +798,11 @@ class Framebuffer:
         post_shader.use()
         GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.color_tex)
+        GL.glActiveTexture(GL.GL_TEXTURE1)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.depth_tex)
         GL.glBindVertexArray(self.quad_vao)
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, 6)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
 

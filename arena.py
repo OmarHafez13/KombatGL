@@ -62,6 +62,17 @@ STAGE_ROSTER = [
         "floor_y": -6.8,
         "deck_alpha": 0.69,
     },
+    {
+        "key": "sky_temple",
+        "name": "SKY TEMPLE",
+        "subtitle": "THUNDERHEAD CLOUD SANCTUARY",
+        "accent": (0.58, 0.76, 1.00),
+        "gfx_features": "ROTATING RAIJIN HALO  |  3D TESLA ARCS  |  STORM RAIN",
+        "hazard": "FATALITY : HIGH-VOLTAGE STORM ABYSS",
+        "finisher_banner": "THUNDER GOD FATALITY!",
+        "floor_y": -7.4,
+        "deck_alpha": 0.72,
+    },
 ]
 
 STAGE_BY_KEY = {s["key"]: s for s in STAGE_ROSTER}
@@ -109,14 +120,19 @@ class PitArena:
         self.ice_spec = load_texture(texture_path("glacier_ice_specular.png"))
         self.ice_norm = load_texture(texture_path("glacier_ice_normal.png"))
 
+        self.sky_m_diff = load_texture(texture_path("temple_marble_diffuse.png"))
+        self.sky_m_spec = load_texture(texture_path("temple_marble_specular.png"))
+        self.sky_m_norm = load_texture(texture_path("temple_marble_normal.png"))
+
         self.metal_diff = load_texture(texture_path("dark_metal_diffuse.png"))
         self.metal_spec = load_texture(texture_path("dark_metal_specular.png"))
 
-        # 3 Distinct 6-Face Skybox Cubemaps
+        # 4 Distinct 6-Face Skybox Cubemaps
         self.cubemaps = {
             "the_pit": load_cubemap([texture_path(f"sky_{f}.png") for f in ("px", "nx", "py", "ny", "pz", "nz")]),
             "dead_pool": load_cubemap([texture_path(f"sky_dp_{f}.png") for f in ("px", "nx", "py", "ny", "pz", "nz")]),
             "frost_shrine": load_cubemap([texture_path(f"sky_frost_{f}.png") for f in ("px", "nx", "py", "ny", "pz", "nz")]),
+            "sky_temple": load_cubemap([texture_path(f"sky_temple_{f}.png") for f in ("px", "nx", "py", "ny", "pz", "nz")]),
         }
 
         self._build_all_stage_batches()
@@ -146,7 +162,7 @@ class PitArena:
             for _ in range(30)
         ]
 
-        # Lin Kuei Frost Shrine 3D wind-driven blizzard snowflakes
+        # Lin Kuei Frost Shrine 3D wind-driven blizzard snowflakes (also reused as diagonal storm rain in Sky Temple!)
         self.snowflakes = [
             {
                 "x0": float(rng.uniform(-11.0, 11.0)),
@@ -341,11 +357,64 @@ class PitArena:
             "metal": merge_transformed_meshes(brazier_cages),
         }
 
+        # =================================================================
+        # WORLD 4 BATCHES: RAIDEN'S SKY TEMPLE (Raijin Drum Halo & Obelisks)
+        # =================================================================
+        st_stone = [
+            (self.bevel_box, trs((0.0, 0.08, -1.92), (19.5, 0.18, 0.36))),
+            (self.bevel_box, trs((0.0, 0.05,  1.92), (19.5, 0.11, 0.24))),
+        ]
+        for bx in np.linspace(-8.4, 8.4, 11):
+            st_stone.append((self.bevel_box, trs((float(bx), 0.24, -1.92), (0.36, 0.28, 0.40))))
+        for px in (-6.4, 0.0, 6.4):
+            st_stone.append((self.bevel_box, trs((px, -3.2, 0.0), (2.2, 5.8, 3.3))))
+
+        st_pillars = []
+        st_refl = []
+        for px in (-8.0, -4.6, 4.6, 8.0):
+            st_stone.append((self.bevel_box, trs((px, 0.35, -2.65), (1.15, 0.70, 1.15))))
+            h_p = 3.35 if abs(px) < 6.0 else 4.25
+            mc = trs((px, 0.70 + h_p * 0.5, -2.65), (0.68, h_p, 0.68))
+            st_pillars.append((self.cylinder, mc))
+            st_refl.append((self.cylinder, mc))
+            st_stone.append((self.bevel_box, trs((px, 0.72 + h_p, -2.65), (1.05, 0.36, 1.05))))
+
+        for bpos in self.BRAZIER_POSITIONS:
+            st_pillars.append((self.cylinder, trs((bpos.x, 0.82, bpos.z), (0.35, 1.55, 0.35))))
+
+        # Imperial Gold Trim + Twin Tesla Conductor Spires + Rotating 8-Drum Raijin Celestial Halo!
+        st_gold = list(brazier_cages)
+        for ox in (-4.6, 4.6):
+            st_gold.append((self.cone, trs((ox, 4.65, -2.65), (0.48, 0.85, 0.48))))
+            for ry in (4.15, 4.42):
+                st_gold.append((self.cylinder, trs((ox, ry, -2.65), (0.82, 0.06, 0.82))))
+
+        raijin_wheel = [
+            (self.ring, trs((0.0, 0.0, 0.0), (3.55, 0.14, 3.55), rot_x=90.0)),
+            (self.ring, trs((0.0, 0.0, 0.0), (2.35, 0.10, 2.35), rot_x=90.0)),
+        ]
+        for di in range(8):
+            ang_d = di * 45.0
+            rad_d = math.radians(ang_d)
+            dx_d, dy_d = 1.76 * math.cos(rad_d), 1.76 * math.sin(rad_d)
+            raijin_wheel.append((self.cylinder, trs((dx_d, dy_d, 0.0), (0.44, 0.24, 0.44), rot_x=90.0)))
+            raijin_wheel.append((self.bevel_box, trs((dx_d * 0.52, dy_d * 0.52, 0.0), (1.15, 0.08, 0.08), rot_z=ang_d)))
+
+        self.batches["sky_temple"] = {
+            "stone": merge_transformed_meshes(st_stone),
+            "pillar": merge_transformed_meshes(st_pillars),
+            "refl": merge_transformed_meshes(st_refl),
+            "gold": merge_transformed_meshes(st_gold),
+            "raijin": merge_transformed_meshes(raijin_wheel),
+        }
+
     def _deck_textures(self):
         if self.stage_key == "dead_pool":
             return self.dp_diff, self.dp_spec, self.dp_norm
         if self.stage_key == "frost_shrine":
             return self.ice_diff, self.ice_spec, self.ice_norm
+        if self.stage_key == "sky_temple":
+            return self.sky_m_diff, self.sky_m_spec, self.sky_m_norm
         return self.stone_diff, self.stone_spec, self.stone_norm
 
     def _flame_colors(self):
@@ -353,6 +422,8 @@ class PitArena:
             return (0.28, 1.65, 0.35), (0.75, 1.95, 0.55), (0.22, 0.98, 0.32)
         if self.stage_key == "frost_shrine":
             return (0.18, 0.95, 1.75), (0.75, 1.65, 2.05), (0.28, 0.85, 1.00)
+        if self.stage_key == "sky_temple":
+            return (0.42, 0.82, 1.95), (0.95, 1.75, 2.25), (0.48, 0.78, 1.00)
         return (1.55, 0.56, 0.08), (1.85, 1.45, 0.52), (1.00, 0.54, 0.14)
 
     def _bind_material(
@@ -392,12 +463,13 @@ class PitArena:
         self.cube.draw()
 
     def _lightning_intensity(self, time_sec: float) -> float:
-        if self.stage_key != "the_pit":
+        if self.stage_key not in ("the_pit", "sky_temple"):
             return 0.0
-        # Brief double-flash storm lightning every ~9.5 seconds in The Pit!
-        cyc = time_sec % 9.5
-        if 8.60 < cyc < 8.70 or 8.78 < cyc < 8.92:
-            return 0.85
+        period = 6.2 if self.stage_key == "sky_temple" else 9.5
+        cyc = time_sec % period
+        t0 = period - 0.90
+        if t0 < cyc < t0 + 0.11 or (t0 + 0.18) < cyc < (t0 + 0.32):
+            return 0.92 if self.stage_key == "sky_temple" else 0.85
         return 0.0
 
     def setup_lights(self, shader, time_sec, extra_lights=None, finish_him=False):
@@ -425,6 +497,13 @@ class PitArena:
             shader.set_vec3("dirLight.specular", 0.85, 0.98, 1.18)
             shader.set_vec3("fogColor", 0.05, 0.11, 0.19)
             shader.set_float("fogDensity", 0.020)
+        elif self.stage_key == "sky_temple":
+            shader.set_vec3("dirLight.direction", 0.14, -0.56, 0.81)
+            shader.set_vec3("dirLight.ambient", 0.22 + 0.16 * bolt, 0.23 + 0.20 * bolt, 0.36 + 0.30 * bolt)
+            shader.set_vec3("dirLight.diffuse", 0.56 + 0.55 * bolt, 0.58 + 0.65 * bolt, 0.86 + 0.88 * bolt)
+            shader.set_vec3("dirLight.specular", 0.95 + 0.70 * bolt, 0.98 + 0.78 * bolt, 1.25 + 0.92 * bolt)
+            shader.set_vec3("fogColor", 0.08 + 0.08 * bolt, 0.10 + 0.11 * bolt, 0.22 + 0.18 * bolt)
+            shader.set_float("fogDensity", 0.018)
         else:  # the_pit
             shader.set_vec3("dirLight.direction", 0.0, -0.48, 0.88)
             shader.set_vec3("dirLight.ambient", 0.17 + 0.15 * bolt, 0.20 + 0.18 * bolt, 0.30 + 0.28 * bolt)
@@ -480,6 +559,20 @@ class PitArena:
             )
             phong_shader.set_mat4("model", ident)
             b["torii"].draw()
+        elif self.stage_key == "sky_temple":
+            self._bind_material(
+                phong_shader, self.sky_m_diff, self.sky_m_spec, None, 0.0,
+                base=(1.0, 1.0, 1.0), spec_str=1.3, shininess=54.0, uv=(1.0, 2.0)
+            )
+            phong_shader.set_mat4("model", ident)
+            b["refl"].draw()
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.92, 0.74, 0.25), spec_str=1.8, shininess=82.0, emissive=(0.18, 0.14, 0.04)
+            )
+            mw = glm.rotate(glm.translate(ident, glm.vec3(0.0, 2.65, -3.15)), math.radians(time_sec * 18.0), glm.vec3(0.0, 0.0, 1.0))
+            phong_shader.set_mat4("model", mw)
+            b["raijin"].draw()
         else:
             p_tex = self.dp_diff if self.stage_key == "dead_pool" else self.pillar_diff
             p_spc = self.dp_spec if self.stage_key == "dead_pool" else self.pillar_spec
@@ -647,6 +740,61 @@ class PitArena:
                 phong_shader.set_mat4("model", mb)
                 self.sphere.draw()
 
+        elif self.stage_key == "sky_temple":
+            # Imperial white-violet marble pillars, obelisks & golden Raijin Taiko Thunder-Drum Halo!
+            self._bind_material(
+                phong_shader, self.sky_m_diff, self.sky_m_spec, self.sky_m_norm, norm_str=1.15,
+                base=(0.96, 0.96, 1.0), spec_str=1.55, shininess=66.0, uv=(1.6, 1.6)
+            )
+            phong_shader.set_mat4("model", ident)
+            b["stone"].draw()
+            b["pillar"].draw()
+
+            self._bind_material(
+                phong_shader, self.metal_diff, self.metal_spec,
+                base=(0.95, 0.76, 0.28), spec_str=2.15, shininess=92.0,
+                emissive=(0.12, 0.09, 0.02), rim_col=(0.55, 0.85, 1.0), rim_str=0.32
+            )
+            phong_shader.set_mat4("model", ident)
+            b["gold"].draw()
+
+            mw = glm.rotate(glm.translate(ident, glm.vec3(0.0, 2.65, -3.15)), math.radians(time_sec * 18.0), glm.vec3(0.0, 0.0, 1.0))
+            phong_shader.set_mat4("model", mw)
+            b["raijin"].draw()
+
+            # Glowing HDR Electro-Orbs atop Twin Obelisks + Live 3D Jagged Tesla Lightning Arcs!
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.6, 0.9, 1.0), spec_str=0.0, emissive=(0.85, 1.65, 2.35), rim_str=0.0
+            )
+            for ox in (-4.6, 4.6):
+                mo = glm.scale(glm.translate(ident, glm.vec3(ox, 5.12, -2.65)), glm.vec3(0.36, 0.36, 0.36))
+                phong_shader.set_mat4("model", mo)
+                self.sphere.draw()
+
+            # Procedural 8-segment 3D Lightning Arcs snapping from both Obelisks into the Raijin Halo!
+            q_tick = int(time_sec * 16.0)
+            for side_idx, ox in enumerate((-4.6, 4.6)):
+                p_prev = glm.vec3(ox, 5.12, -2.65)
+                p_end = glm.vec3(side_idx * 3.1 - 1.55, 2.85, -3.10)
+                for seg in range(1, 8):
+                    u_s = seg / 7.0
+                    base_pt = p_prev * 0.0 + (glm.vec3(ox, 5.12, -2.65) * (1.0 - u_s) + p_end * u_s)
+                    if seg < 7:
+                        jit_y = 0.28 * math.sin(q_tick * 3.7 + seg * 2.3 + side_idx * 4.1)
+                        jit_z = 0.16 * math.cos(q_tick * 5.1 + seg * 1.9 + side_idx)
+                        base_pt = base_pt + glm.vec3(0.0, jit_y, jit_z)
+                    diff = base_pt - p_prev
+                    seg_len = max(0.04, float(glm.length(diff)))
+                    mid = (p_prev + base_pt) * 0.5
+                    ang_z = math.atan2(float(diff.y), float(diff.x)) - math.pi * 0.5
+                    mb = glm.translate(ident, mid)
+                    mb = glm.rotate(mb, ang_z, glm.vec3(0.0, 0.0, 1.0))
+                    mb = glm.scale(mb, glm.vec3(0.055, seg_len, 0.055))
+                    phong_shader.set_mat4("model", mb)
+                    self.cylinder.draw()
+                    p_prev = base_pt
+
         else:  # frost_shrine
             # Frozen ravine floor + snow-drifted jade masonry
             self._bind_material(
@@ -736,6 +884,38 @@ class PitArena:
                 m = glm.scale(glm.translate(ident, glm.vec3(mx, my, -0.6)), glm.vec3(22.0, 1.0, 12.0))
                 phong_shader.set_mat4("model", m)
                 self.disc.draw()
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDisable(GL.GL_BLEND)
+
+        elif self.stage_key == "sky_temple":
+            # Swirling Electrified Sea-of-Clouds Layers + Diagonal High-Altitude Storm Rain!
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            GL.glDepthMask(GL.GL_FALSE)
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.24, 0.30, 0.52), spec_str=0.0, emissive=(0.10, 0.18, 0.36), alpha=0.22
+            )
+            for mi, my in enumerate((-1.45, -2.95)):
+                mx = 2.2 * math.sin(time_sec * 0.42 + mi * 2.1)
+                m = glm.scale(glm.translate(ident, glm.vec3(mx, my, -0.8)), glm.vec3(24.0, 1.0, 14.0))
+                phong_shader.set_mat4("model", m)
+                self.disc.draw()
+
+            # Diagonal Wind-Driven Rain Streaks!
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.75, 0.88, 1.0), spec_str=0.0, emissive=(0.55, 0.80, 1.25), alpha=0.52
+            )
+            for sf in self.snowflakes:
+                rx = ((sf["x0"] + time_sec * 3.8 + 11.0) % 22.0) - 11.0
+                ry = 6.8 - ((sf["y0"] + time_sec * (sf["speed_y"] * 5.2)) % 7.5)
+                rz = sf["z0"]
+                mr = glm.translate(ident, glm.vec3(rx, ry, rz))
+                mr = glm.rotate(mr, math.radians(-18.0), glm.vec3(0.0, 0.0, 1.0))
+                mr = glm.scale(mr, glm.vec3(0.014, 0.28, 0.014))
+                phong_shader.set_mat4("model", mr)
+                self.cube.draw()
             GL.glDepthMask(GL.GL_TRUE)
             GL.glDisable(GL.GL_BLEND)
 

@@ -127,6 +127,15 @@ def generate_all_audio():
     ) * _env(n, 0.04, 3.8)
     _write_wav("telekinesis.wav", 0.80 * tk)
 
+    # 7b. Raiden Sky Thunderbolt & High-Voltage Plasma Crack!
+    n = int(SAMPLE_RATE * 0.62)
+    t = np.linspace(0, 0.62, n, endpoint=False)
+    snap_arc = np.tanh(rng.normal(0, 2.2, n) * np.exp(-52.0 * t))
+    zap_arc = 0.42 * np.sin(2 * np.pi * (880 + 540 * np.sin(2 * np.pi * 68 * t)) * t) * np.exp(-11.0 * t)
+    rumble = np.convolve(rng.normal(0, 1.4, n), np.ones(32) / 32.0, mode="same") * _env(n, 0.015, 3.4)
+    sub_th = 0.58 * np.sin(2 * np.pi * (120 * np.exp(-7.0 * t) + 42) * t) * np.exp(-3.8 * t)
+    _write_wav("thunderbolt.wav", 0.88 * (0.65 * snap_arc + zap_arc + 0.55 * rumble + sub_th))
+
     # 8. Scorpion "GET OVER HERE!" Harpoon Spear Launch & Chain Reel
     n = int(SAMPLE_RATE * 0.30)
     t = np.linspace(0, 0.30, n, endpoint=False)
@@ -308,7 +317,7 @@ def _ensure_balanced_yt_bgm(gain: float = 0.18) -> str | None:
 
 
 def ensure_audio_files():
-    needed = ["mk_bgm.wav", "hit_heavy.wav", "spear_throw.wav", "xray_crunch.wav", "get_over_here.wav"]
+    needed = ["mk_bgm.wav", "hit_heavy.wav", "spear_throw.wav", "xray_crunch.wav", "get_over_here.wav", "thunderbolt.wav"]
     if not all(os.path.exists(os.path.join(AUDIO_DIR, f)) for f in needed):
         generate_all_audio()
     _ensure_balanced_yt_bgm()

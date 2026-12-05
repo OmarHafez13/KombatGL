@@ -4,18 +4,20 @@ Press F5 in VS Code (or run `.venv\\Scripts\\python.exe main.py`).
 
 === INTERACTIVE MENUS ===
     Step 1: Choose Mode / AI Difficulty (Easy, Medium, Hard, 2P Versus, AI Spectate)
-    Step 2: Choose Fighter & Opponent (Scorpion, Sub-Zero, Reptile, Ermac!)
-    Step 3: Choose Kombat Arena (The Pit, The Dead Pool, Lin Kuei Frost Shrine!)
+    Step 2: Choose Fighter & Opponent (Scorpion, Sub-Zero, Reptile, Ermac, Raiden!)
+    Step 3: Choose Kombat Arena (The Pit, The Dead Pool, Lin Kuei Shrine, Sky Temple!)
     M or TAB = Reopen Menu anytime   |   0 = Mute / Unmute Audio & Music
 
-=== PLAYER 1 CONTROLS ===
+=== PLAYER 1 CONTROLS (KEYBOARD  /  PS4 & PS5 CONTROLLER) ===
     A / D         = Walk Back / Forward      W / S      = Jump / Crouch
-    Left Shift    = Block                    F          = Jab (tap F,F for 2-Hit Combo!)
-    G             = Roundhouse Kick          S + G      = Low Sweep (beats standing block!)
-    R (or S + F)  = Rising Uppercut          H          = Elemental Orb (30 Meter)
-    E             = Ninja Signature Power! (25 Meter: Scorpion 'GET OVER HERE!' Spear Pull,
-                    Sub-Zero Ice Slide, Reptile Stealth Invisibility, Ermac Telekinetic Slam!)
-    T             = X-RAY BONE-BREAKER! (75 Meter - or during 'FINISH HIM!')
+    Left Shift    = Block (R2)               F / G      = Jab (Square) / Kick (Cross)
+    R (or S + F)  = Rising Uppercut (Triangle)
+    H (Circle)    = Elemental Orb (30 Meter)
+    Q (L1 Bumper) = GRAPHICAL ARCANE ART! (28 Meter: Raiden Sky Thunderbolt, Scorpion Hellfire
+                    Pillar, Sub-Zero Glacial Spire, Reptile Acid Rain, Ermac Soul Vortex!)
+    E (R1 Bumper) = Signature Power! (25 Meter: Scorpion Spear Pull, Sub-Zero Ice Slide,
+                    Reptile Stealth Dash, Ermac Telekinetic Slam, Raiden Electric Fly!)
+    T (L2 + R2)   = X-RAY BONE-BREAKER! (75 Meter - or during 'FINISH HIM!')
 
 === TA VIVA & GRAPHICS DEBUG KEYS ===
     B = Live Neural AI Bars  |  X = 3D Hitboxes  |  C = Free-Fly 3D Cam  |  V = 5 Shader Modes
@@ -188,6 +190,7 @@ def read_p1_human(window) -> dict:
         "kick": glfw.KEY_G in pressed_this_frame,
         "uppercut": glfw.KEY_R in pressed_this_frame,
         "special": glfw.KEY_H in pressed_this_frame,
+        "arcane": glfw.KEY_Q in pressed_this_frame,
         "signature": glfw.KEY_E in pressed_this_frame,
         "xray": glfw.KEY_T in pressed_this_frame,
     }
@@ -206,6 +209,7 @@ def read_p2_human(window) -> dict:
         "kick": glfw.KEY_K in pressed_this_frame,
         "uppercut": glfw.KEY_U in pressed_this_frame,
         "special": glfw.KEY_I in pressed_this_frame,
+        "arcane": glfw.KEY_Y in pressed_this_frame,
         "signature": glfw.KEY_L in pressed_this_frame,
         "xray": glfw.KEY_O in pressed_this_frame,
     }
@@ -239,6 +243,7 @@ def main():
     sky_shader.set_int("skybox", 0)
     post_shader.use()
     post_shader.set_int("screenTexture", 0)
+    post_shader.set_int("depthTexture", 1)
 
     arena = PitArena()
     assets = FighterAssets()
@@ -378,6 +383,8 @@ def main():
             p2.anim_clock += raw_dt
             p1._update_joint_matrices()
             p2._update_joint_matrices()
+            p1.step_cloth(raw_dt, arena.stage_key)
+            p2.step_cloth(raw_dt, arena.stage_key)
 
         # --- Screen 2: Interactive 4-Ninja Character Select ---
         elif ui_screen == "CHAR_SELECT":
@@ -442,6 +449,8 @@ def main():
             p2.anim_clock += raw_dt
             p1._update_joint_matrices()
             p2._update_joint_matrices()
+            p1.step_cloth(raw_dt, arena.stage_key)
+            p2.step_cloth(raw_dt, arena.stage_key)
 
         # --- Screen 3: Interactive 3-World Kombat Arena Select ---
         elif ui_screen == "MAP_SELECT":
@@ -495,6 +504,8 @@ def main():
             p2.anim_clock += raw_dt
             p1._update_joint_matrices()
             p2._update_joint_matrices()
+            p1.step_cloth(raw_dt, arena.stage_key)
+            p2.step_cloth(raw_dt, arena.stage_key)
 
         # --- Screen 4: Active Match Simulation ---
         else:
@@ -683,29 +694,53 @@ def main():
                 target_focus = glm.vec3(0.0, 1.30, -0.2)
                 desired_pos = glm.vec3(sway, 1.95, 6.6)
             elif falling is not None:
-                target_focus = glm.vec3(falling.x, max(falling.y + 0.6, PitArena.PIT_FLOOR_Y + 1.4), 0.0)
-                desired_pos = glm.vec3(falling.x * 0.7, max(falling.y + 2.4, PitArena.PIT_FLOOR_Y + 3.2), 6.2)
+                # Cinematic Ledge-Lookdown Stage Fatality Camera: glides over parapet to watch the fall!
+                target_focus = glm.vec3(falling.x, max(falling.y + 0.35, PitArena.PIT_FLOOR_Y + 0.95), -0.25)
+                desired_pos = glm.vec3(falling.x * 0.65, max(falling.y + 3.4, PitArena.PIT_FLOOR_Y + 4.5), 3.65)
+            elif round_state == "INTRO":
+                # 3D Round-Intro Cinematic Sweep: low dramatic diagonal dolly settling into fighting plane!
+                u_in = min(1.0, round_state_timer / 1.55)
+                s_in = u_in * u_in * (3.0 - 2.0 * u_in)
+                mid_x = 0.5 * (p1.x + p2.x)
+                sep = abs(p1.x - p2.x)
+                base_z = max(5.2, min(8.6, 4.3 + sep * 0.48))
+                target_focus = glm.vec3(mid_x + (1.0 - s_in) * 0.45, 1.05 + 0.10 * s_in, -0.2)
+                desired_pos = glm.vec3(
+                    mid_x - (1.0 - s_in) * 2.15,
+                    1.08 + 0.72 * s_in,
+                    4.55 + (base_z - 4.55) * s_in,
+                )
             else:
                 mid_x = 0.5 * (p1.x + p2.x)
                 mid_y = 1.15 + 0.35 * max(p1.y, p2.y)
                 sep = abs(p1.x - p2.x)
                 dist_z = max(5.2, min(8.6, 4.3 + sep * 0.48))
+                orbit_x = 0.0
+                cam_lift = 0.65
                 if xray_timer > 0.0:
-                    dist_z *= 0.74
+                    # 3D 20-degree Hero Orbit + Low-Angle Close-Up during X-Ray Bone-Breakers!
+                    dist_z *= 0.70
+                    orbit_dir = 1.0 if p1.state == "ATTACK" else -1.0
+                    orbit_x = 1.75 * orbit_dir
+                    cam_lift = 0.18
+                elif fx.arcane_zones:
+                    az_cur = fx.arcane_zones[-1]
+                    orbit_x = 0.85 * az_cur.owner.facing
+                    dist_z *= 0.92
                 target_focus = glm.vec3(mid_x, mid_y, -0.2)
-                desired_pos = glm.vec3(mid_x, mid_y + 0.65, dist_z)
+                desired_pos = glm.vec3(mid_x + orbit_x, mid_y + cam_lift, dist_z)
 
             lerp = min(1.0, raw_dt * 7.5)
             cam_focus = cam_focus + (target_focus - cam_focus) * lerp
             cam_pos = cam_pos + (desired_pos - cam_pos) * lerp
 
             shake_off = glm.vec3(0.0)
-            up_vec = glm.vec3(0.0, 1.0, 0.0)
+            cin_roll = 0.055 if (xray_timer > 0.0 and not in_menus) else 0.0
             if shake_timer > 0.0 and not in_menus:
                 shake_off.x = math.sin(now * 58.0) * shake_timer * 0.25
                 shake_off.y = math.cos(now * 67.0) * shake_timer * 0.20
-                roll = math.sin(now * 41.0) * shake_timer * 0.045
-                up_vec = glm.normalize(glm.vec3(math.sin(roll), math.cos(roll), 0.0))
+                cin_roll += math.sin(now * 41.0) * shake_timer * 0.045
+            up_vec = glm.normalize(glm.vec3(math.sin(cin_roll), math.cos(cin_roll), 0.0))
 
             active_cam_pos = cam_pos + shake_off
             view = glm.lookAt(active_cam_pos, cam_focus + shake_off * 0.5, up_vec)
@@ -797,6 +832,19 @@ def main():
                 shock_uv = (float(clip.x / clip.w) * 0.5 + 0.5, float(clip.y / clip.w) * 0.5 + 0.5)
                 active_shock = shock_elapsed
 
+        # Cinematic Bokeh Depth-of-Field strength (crisp on Map Select; shallow bokeh on X-Ray, Intro & Char Select!)
+        if debug_mode != 0 or ui_screen == "MAP_SELECT":
+            dof_str = 0.0
+        elif is_xray:
+            dof_str = 0.90
+        elif finish_him_fx or (not in_menus and round_state == "INTRO"):
+            dof_str = 0.55
+        elif ui_screen in ("CHAR_SELECT", "MODE_MENU"):
+            dof_str = 0.40
+        else:
+            dof_str = 0.22 if fx.arcane_zones else 0.0
+        focal_d = float(glm.length(active_cam_pos - cam_focus))
+
         low_hp = 1.0 if (not in_menus and min(p1.hp, p2.hp) < 25.0 and round_state == "FIGHT") else 0.0
         post_shader.use()
         post_shader.set_float("time", now)
@@ -807,6 +855,8 @@ def main():
         post_shader.set_float("hitFlash", min(1.0, hit_flash) if not in_menus else 0.0)
         post_shader.set_float("xrayMode", 1.0 if is_xray else 0.0)
         post_shader.set_float("finishHimTint", 1.0 if finish_him_fx else 0.0)
+        post_shader.set_float("dofStrength", dof_str)
+        post_shader.set_float("focusDist", focal_d)
         fbo.unbind_and_draw(post_shader)
 
         # --- Pass 3: 2D Orthographic UI ---
@@ -827,7 +877,7 @@ def main():
                     banner_col = (1.0, 0.30, 0.18, 1.0)
             elif round_state == "FINISH_HIM":
                 banner_txt = "FINISH HIM!"
-                banner_sub = f"PRESS [R] UPPERCUT OR [T] X-RAY FOR {fin_banner}"
+                banner_sub = f"PRESS [R] UPPERCUT, [Q/L1] ARCANE OR [T] X-RAY FOR {fin_banner}"
                 banner_col = (1.0, 0.16, 0.16, 1.0)
             elif round_state == "ROUND_OVER":
                 win_f = p1 if p1.wins > p2.wins or p2.hp <= 0.0 else p2

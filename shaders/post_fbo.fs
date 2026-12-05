@@ -3,6 +3,7 @@ in vec2 TexCoords;
 out vec4 FragColor;
 
 uniform sampler2D screenTexture;
+uniform sampler2D depthTexture;
 uniform float time;
 uniform float lowHpPulse;      // 0..1 pulsing crimson vignette when fighter HP is critical
 uniform float hitFlash;        // 0..1 chromatic aberration + radial zoom punch on heavy blows
@@ -10,7 +11,17 @@ uniform float xrayMode;        // 0..1 MK X-Ray Bone-Breaker Finisher screen eff
 uniform float finishHimTint;   // 0..1 ominous dark red atmosphere during FINISH HIM!
 uniform vec2 shockCenter;      // Screen UV (0..1) of latest heavy hit impact
 uniform float shockTime;       // 0..1 expanding refractive shockwave progress (<0 = inactive)
-uniform vec2 texelSize;        // 1.0 / vec2(width, height) for HDR Bloom kernel
+uniform vec2 texelSize;        // 1.0 / vec2(width, height) for HDR Bloom & Bokeh DoF kernels
+uniform float dofStrength;     // 0..1 cinematic Depth-of-Field strength (Intro / X-Ray / Char Select)
+uniform float focusDist;       // World-space focal plane distance from active camera
+
+float linearizeDepth(float d)
+{
+    float z = d * 2.0 - 1.0;
+    const float n = 0.1;
+    const float f = 90.0;
+    return (2.0 * n * f) / max(f + n - z * (f - n), 1e-4);
+}
 
 // Narkowicz ACES Filmic HDR Tone Mapping Curve
 vec3 acesFilm(vec3 x)
@@ -53,22 +64,44 @@ void main()
     vec2 centered = uv - vec2(0.5);
     float dist = length(centered);
 
-    // 2. Chromatic Aberration + Subtle Impact Radial Zoom Blur on Heavy Blows
-    float aber = hitFlash * 0.011 + xrayMode * 0.005;
+    // 2. Chromatic Aberration + Radial Impact Lens Split on Heavy Blows & Arcane Blasts
+    float aber = (hitFlash * 0.014 + xrayMode * 0.006) * (0.35 + 1.15 * dist);
     vec3 col;
     if (aber > 0.0001) {
-        vec2 zoomOff = centered * (hitFlash * 0.014);
-        float r = texture(screenTexture, uv + centered * aber - zoomOff * 0.5).r;
-        float g = texture(screenTexture, uv - zoomOff).g;
-        float b = texture(screenTexture, uv - centered * aber - zoomOff * 1.5).b;
+        vec2 zoomOff = centered * (hitFlash * 0.016);
+        float r = texture(screenTexture, clamp(uv + centered * aber - zoomOff * 0.5, 0.001, 0.999)).r;
+        float g = texture(screenTexture, clamp(uv - zoomOff, 0.001, 0.999)).g;
+        float b = texture(screenTexture, clamp(uv - centered * aber - zoomOff * 1.5, 0.001, 0.999)).b;
         col = vec3(r, g, b);
     } else {
         col = texture(screenTexture, uv).rgb;
     }
 
+    // 2b. Hardware Depth-Buffer Bokeh Depth-of-Field (Keeps foreground fighters tack-sharp!)
+    const float golden = 2.39996323;
+    if (dofStrength > 0.01) {
+        float linD = linearizeDepth(texture(depthTexture, uv).r);
+        float coc = clamp((abs(linD - focusDist) - 2.1) / 14.0, 0.0, 1.0) * dofStrength;
+        if (coc > 0.02) {
+            vec3 dofAcc = col;
+            float wSum = 1.0;
+            for (int i = 0; i < 8; i++) {
+                float fi = float(i) + 0.5;
+                float rad = sqrt(fi / 8.0) * 6.8 * coc;
+                float ang = fi * golden + 0.7;
+                vec2 sUv = clamp(uv + vec2(cos(ang), sin(ang)) * texelSize * rad, 0.001, 0.999);
+                float sD = linearizeDepth(texture(depthTexture, sUv).r);
+                // Prevent sharp foreground fighters from bleeding onto blurred background!
+                float sWeight = smoothstep(focusDist + 1.4, focusDist + 4.5, sD);
+                dofAcc += texture(screenTexture, sUv).rgb * sWeight;
+                wSum += sWeight;
+            }
+            col = dofAcc / wSum;
+        }
+    }
+
     // 3. 6-Tap Hardware-Bilinear Golden-Angle HDR Bright-Pass Bloom
     vec3 bloom = vec3(0.0);
-    const float golden = 2.39996323;
     for (int i = 0; i < 6; i++) {
         float fi = float(i) + 0.5;
         float rad = sqrt(fi / 6.0) * 8.5;

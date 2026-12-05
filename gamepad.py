@@ -12,7 +12,8 @@ PS5 Mortal Kombat Button Layout:
   - Cross    (South)   : Roundhouse Kick  (Down + Cross = Low Sweep!)
   - Triangle (North)   : Classic MK Rising Uppercut
   - Circle   (East)    : Elemental Orb Projectile (Back in Menus)
-  - R1 or L1           : Ninja Signature Power ('GET OVER HERE!' Spear / Slide / etc.)
+  - L1                 : Graphical Arcane Art! (Raiden Sky Thunderbolt / Hellfire Pillar / Glacial Spire / etc.)
+  - R1                 : Signature Power ('GET OVER HERE!' Spear / Slide / Electric Fly / etc.)
   - R2                 : Block
   - L2 + R2 together   : X-RAY BONE-BREAKER STRIKE!
   - Options            : Open / Close Menu (Confirm in Menus)
@@ -211,8 +212,6 @@ class GamepadManager:
 
         xray_now = curr.l2 and curr.r2
         xray_prev = prev.l2 and prev.r2
-        sig_now = curr.r1 or curr.l1
-        sig_prev = prev.r1 or prev.l1
 
         return {
             "left": curr.left,
@@ -224,7 +223,8 @@ class GamepadManager:
             "kick": curr.cross and not prev.cross,
             "uppercut": curr.triangle and not prev.triangle,
             "special": curr.circle and not prev.circle,
-            "signature": sig_now and not sig_prev,
+            "arcane": curr.l1 and not prev.l1,
+            "signature": curr.r1 and not prev.r1,
             "xray": xray_now and not xray_prev,
         }
 

@@ -45,6 +45,7 @@ NINJA_ROSTER = [
         "name": "SCORPION",
         "title": "HELLFIRE SPECTRE",
         "powers": "[H] HELLFIRE ORB   [E] HARPOON SPEAR PULL",
+        "arcane_label": "[Q/L1] HELLFIRE PILLAR",
         "armor": (1.00, 0.76, 0.10),
         "suit": (0.13, 0.13, 0.16),
         "eyes": (1.00, 0.86, 0.32),
@@ -56,6 +57,7 @@ NINJA_ROSTER = [
         "name": "SUB-ZERO",
         "title": "LIN KUEI CRYOMANCER",
         "powers": "[H] ICE FREEZE ORB   [E] GLACIAL LOW SLIDE",
+        "arcane_label": "[Q/L1] GLACIAL SPIRE",
         "armor": (0.14, 0.72, 1.00),
         "suit": (0.10, 0.13, 0.22),
         "eyes": (0.35, 0.94, 1.00),
@@ -67,6 +69,7 @@ NINJA_ROSTER = [
         "name": "REPTILE",
         "title": "VENOMOUS ASSASSIN",
         "powers": "[H] ACID VENOM SPIT   [E] STEALTH INVISIBILITY",
+        "arcane_label": "[Q/L1] ACID METEOR RAIN",
         "armor": (0.18, 0.82, 0.24),
         "suit": (0.10, 0.16, 0.11),
         "eyes": (0.45, 1.00, 0.25),
@@ -78,11 +81,24 @@ NINJA_ROSTER = [
         "name": "ERMAC",
         "title": "LEGION OF SOULS",
         "powers": "[H] SOUL-FIRE ORB   [E] TELEKINETIC LIFT SLAM",
+        "arcane_label": "[Q/L1] SOUL VORTEX STORM",
         "armor": (0.86, 0.14, 0.18),
         "suit": (0.14, 0.11, 0.13),
         "eyes": (0.35, 1.00, 0.55),
         "rim": (0.95, 0.20, 0.28),
         "proj": "soul",
+    },
+    {
+        "archetype": "raiden",
+        "name": "RAIDEN",
+        "title": "GOD OF THUNDER",
+        "powers": "[H] ELECTRO ORB   [E] ELECTRIC FLY",
+        "arcane_label": "[Q/L1] SKY THUNDERBOLT",
+        "armor": (0.18, 0.48, 0.96),
+        "suit": (0.88, 0.91, 0.96),
+        "eyes": (0.78, 0.98, 1.00),
+        "rim": (0.38, 0.88, 1.00),
+        "proj": "lightning",
     },
 ]
 
@@ -157,6 +173,12 @@ MOVES = {
         damage=13.0, chip_damage=2.5, knockback_x=2.6, launch_y=5.8,
         hit_stun=0.48, hit_level="low", limb="lead_foot",
         hitbox_radius=0.48, meter_gain=0.0, meter_cost=25.0
+    ),
+    "ARCANE": MoveSpec(
+        name="ARCANE", startup=0.16, active=0.22, recovery=0.24,
+        damage=0.0, chip_damage=0.0, knockback_x=0.0, launch_y=0.0,
+        hit_stun=0.0, hit_level="mid", limb="none",
+        hitbox_radius=0.0, meter_gain=0.0, meter_cost=28.0
     ),
     "XRAY": MoveSpec(
         name="XRAY", startup=0.14, active=0.18, recovery=0.30,
@@ -282,13 +304,14 @@ class FighterAssets:
         is_scorpion = arch == "scorpion"
         is_subzero = arch == "subzero"
         is_ermac = arch == "ermac"
+        is_raiden = arch == "raiden"
 
         suit = fighter.suit_color
         armor = fighter.armor_color
-        leather = (0.16, 0.12, 0.10)
+        leather = (0.12, 0.12, 0.15) if is_raiden else (0.16, 0.12, 0.10)
         dark_steel = (0.36, 0.39, 0.44)
         bright_steel = (0.76, 0.80, 0.86)
-        gold_trim = (0.92, 0.72, 0.22) if (is_scorpion or is_ermac) else (0.70, 0.82, 0.94)
+        gold_trim = (0.94, 0.76, 0.24) if (is_scorpion or is_ermac or is_raiden) else (0.70, 0.82, 0.94)
         if is_reptile:
             skin, skin_spec, skin_shiny = (0.48, 0.78, 0.42), 1.35, 48.0
         elif is_ermac:
@@ -358,23 +381,26 @@ class FighterAssets:
             add("torso_b", self.sphere, (0.182, 0.33, 0.0), (0.022, 0.052, 0.052), (0.30, 0.92, 1.0), spec=2.0, shiny=96.0, emissive=(0.14, 0.55, 0.80))
         elif is_ermac:
             add("torso_b", self.bevel_box, (0.170, 0.33, 0.0), (0.032, 0.105, 0.105), gold_trim, mat="metal", spec=1.9, shiny=88.0, rot_x=45.0)
+        elif is_raiden:
+            # Raiden's Imperial Gold Thunder-God Chest Clasp & Glowing Electro-Core!
+            add("torso_b", self.cylinder, (0.172, 0.34, 0.0), (0.105, 0.024, 0.105), gold_trim, mat="metal", spec=2.1, shiny=94.0, rot_z=90.0)
+            add("torso_b", self.sphere, (0.183, 0.34, 0.0), (0.024, 0.056, 0.056), (0.55, 0.95, 1.0), spec=2.0, shiny=96.0, emissive=(0.35, 0.85, 1.35))
 
-        # --- 3. Neck, Sculpted Head, Sleek Hood Cowl, Fierce Face & Curved Menpo ---
+        # --- 3. Neck, Sculpted Head, Cowl / Raiden Straw Hat, Fierce Face & Menpo ---
+        cowl_dark = (0.10, 0.11, 0.15) if is_raiden else suit
         add("head", self.cylinder, (0.006, -0.005, 0.0), (0.130, 0.13, 0.130), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, status_tint=True)
-        add("head", self.cylinder, (-0.004, -0.038, 0.0), (0.158, 0.075, 0.162), suit, mat="cloth", spec=0.4)
+        add("head", self.cylinder, (-0.004, -0.038, 0.0), (0.162, 0.082, 0.166), cowl_dark, mat="cloth", spec=0.4)
         if is_ermac:
             add("head", self.cylinder, (0.006, 0.005, 0.0), (0.142, 0.055, 0.142), (0.28, 0.24, 0.22), mat="cloth")
 
-        # Inner skin head (chin cleanly tucked behind Menpo) + Sleek integrated Shinobi Hood
-        add("head", self.cranium_mesh, (0.006, 0.132, 0.0), (0.234, 0.258, 0.214), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, status_tint=True)
-        add("head", self.cranium_mesh, (-0.004, 0.134, 0.0), (0.258, 0.294, 0.244), suit, mat="cloth", spec=0.38, shiny=18.0, status_tint=True)
-        hood_col = armor if is_ermac else suit
+        # Inner skin head + Sleek integrated Shinobi Hood / Raiden Black Under-Cowl
+        add("head", self.cranium_mesh, (0.012 if is_raiden else 0.006, 0.132, 0.0), (0.242 if is_raiden else 0.234, 0.258, 0.218 if is_raiden else 0.214), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, status_tint=True)
+        add("head", self.cranium_mesh, (-0.026 if is_raiden else -0.006, 0.136 if is_raiden else 0.134, 0.0), (0.244 if is_raiden else 0.256, 0.292, 0.236 if is_raiden else 0.242), cowl_dark, mat="cloth", spec=0.38, shiny=18.0, status_tint=True)
+        hood_col = armor if is_ermac else cowl_dark
         hood_mat = "armor" if is_ermac else "cloth"
-        # Seamless Forehead Brow Cowl (covers upper hairline cleanly with zero gap)
         add("head", self.armor_plate, (0.016, 0.194, 0.0), (0.260, 0.084, 0.240), hood_col, mat=hood_mat, spec=0.55, rot_z=-8.0)
-        # Flush temple hood framing (no bulging side blocks!)
         for side in (1.0, -1.0):
-            add("head", self.bevel_box, (0.088, 0.146, side * 0.084), (0.048, 0.085, 0.022), suit, mat="cloth", spec=0.35, rot_y=-side * 28.0)
+            add("head", self.bevel_box, (0.068 if is_raiden else 0.088, 0.146, side * (0.096 if is_raiden else 0.084)), (0.048, 0.085, 0.022), cowl_dark, mat="cloth", spec=0.35, rot_y=-side * 22.0)
 
         # Brow ridge + nose bridge + furrowed eyebrows + eye sockets + irises
         add("head", self.bevel_box, (0.118, 0.169, 0.0), (0.032, 0.020, 0.122), skin, mat="skin", spec=skin_spec, shiny=skin_shiny)
@@ -397,23 +423,35 @@ class FighterAssets:
         if is_subzero:
             add("head", self.bevel_box, (0.130, 0.151, -0.049), (0.010, 0.054, 0.007), (0.68, 0.16, 0.16), emissive=(0.18, 0.02, 0.02), rot_x=-6.0)
 
-        # Curved 3D Menpo Respirator Mask
-        add("head", self.mask_plate, (0.018, 0.066, 0.0), (0.264, 0.128, 0.238), armor, mat="armor", spec=1.55, shiny=64.0, rot_z=6.0)
-        add("head", self.armor_plate, (0.028, 0.063, 0.0), (0.258, 0.114, 0.138), dark_steel, mat="metal", spec=1.85, shiny=82.0, rot_z=8.0)
-        add("head", self.bevel_box, (0.152, 0.070, 0.0), (0.024, 0.112, 0.020), bright_steel, mat="metal", spec=2.0, shiny=90.0, rot_z=10.0)
-        for side in (1.0, -1.0):
-            for vy in (0.042, 0.064, 0.086):
-                vent_col = (0.20, 0.85, 0.24) if is_reptile else (0.06, 0.06, 0.08)
-                vent_em = (0.06, 0.30, 0.06) if is_reptile else (0.0, 0.0, 0.0)
-                add("head", self.bevel_box, (0.142, vy, side * 0.041), (0.018, 0.010, 0.036), vent_col, emissive=vent_em, rot_y=-side * 24.0, rot_x=side * 8.0)
-            if is_reptile:
-                add("head", self.cone, (0.148, 0.046, side * 0.027), (0.016, 0.036, 0.016), (0.82, 0.80, 0.68), spec=1.4, rot_z=180.0)
-        add("head", self.sphere, (-0.134, 0.146, 0.0), (0.055, 0.052, 0.065), armor, mat="armor", spec=1.2)
+        if is_raiden:
+            # Raiden's Iconic Wide Conical Woven Bamboo Straw Hat (Sugegasa) + Clean Exposed Stern Jawline!
+            add("head", self.bevel_box, (0.084, 0.066, 0.0), (0.112, 0.084, 0.144), skin, mat="skin", spec=skin_spec, shiny=skin_shiny, status_tint=True)
+            add("head", self.bevel_box, (0.139, 0.074, 0.0), (0.014, 0.008, 0.048), (0.52, 0.32, 0.26))
+            for side in (1.0, -1.0):
+                add("head", self.bevel_box, (0.026, 0.072, side * 0.090), (0.085, 0.115, 0.024), cowl_dark, mat="cloth", rot_y=-side * 12.0)
+            # Woven straw conical crown + dark underside rim + golden storm band!
+            add("head", self.cone, (0.005, 0.285, 0.0), (0.68, 0.19, 0.68), (0.78, 0.63, 0.36), mat="cloth", spec=0.55, shiny=20.0, rot_z=-4.0)
+            add("head", self.cylinder, (0.005, 0.196, 0.0), (0.67, 0.016, 0.67), (0.28, 0.21, 0.12), mat="cloth", spec=0.35, rot_z=-4.0)
+            add("head", self.cylinder, (0.005, 0.228, 0.0), (0.36, 0.030, 0.36), gold_trim, mat="metal", spec=2.0, shiny=90.0, rot_z=-4.0)
+            add("head", self.cone, (0.005, 0.392, 0.0), (0.095, 0.055, 0.095), gold_trim, mat="metal", spec=2.1, shiny=94.0, rot_z=-4.0)
+        else:
+            # Curved 3D Menpo Respirator Mask
+            add("head", self.mask_plate, (0.018, 0.066, 0.0), (0.264, 0.128, 0.238), armor, mat="armor", spec=1.55, shiny=64.0, rot_z=6.0)
+            add("head", self.armor_plate, (0.028, 0.063, 0.0), (0.258, 0.114, 0.138), dark_steel, mat="metal", spec=1.85, shiny=82.0, rot_z=8.0)
+            add("head", self.bevel_box, (0.152, 0.070, 0.0), (0.024, 0.112, 0.020), bright_steel, mat="metal", spec=2.0, shiny=90.0, rot_z=10.0)
+            for side in (1.0, -1.0):
+                for vy in (0.042, 0.064, 0.086):
+                    vent_col = (0.20, 0.85, 0.24) if is_reptile else (0.06, 0.06, 0.08)
+                    vent_em = (0.06, 0.30, 0.06) if is_reptile else (0.0, 0.0, 0.0)
+                    add("head", self.bevel_box, (0.142, vy, side * 0.041), (0.018, 0.010, 0.036), vent_col, emissive=vent_em, rot_y=-side * 24.0, rot_x=side * 8.0)
+                if is_reptile:
+                    add("head", self.cone, (0.148, 0.046, side * 0.027), (0.016, 0.036, 0.016), (0.82, 0.80, 0.68), spec=1.4, rot_z=180.0)
+            add("head", self.sphere, (-0.134, 0.146, 0.0), (0.055, 0.052, 0.065), armor, mat="armor", spec=1.2)
 
         # --- 4. Shoulders, Muscular Arms, Snug Gauntlets & 5-Digit Hands ---
         for side, pfx in ((1.0, "l_"), (-1.0, "r_")):
-            add(f"{pfx}pauldron", self.armor_plate, (0.0, 0.015, side * 0.018), (0.18, 0.155, 0.21), armor, mat="armor", spec=1.55, shiny=64.0, rot_y=-90.0 * side, rot_z=-26.0, status_tint=True)
-            add(f"{pfx}pauldron", self.bevel_box, (0.0, 0.072, side * 0.055), (0.145, 0.028, 0.125), gold_trim if is_scorpion else dark_steel, mat="metal", spec=1.9, shiny=86.0, rot_x=-side * 18.0)
+            add(f"{pfx}pauldron", self.armor_plate, (0.0, 0.015, side * 0.018), (0.18, 0.155, 0.21), gold_trim if is_raiden else armor, mat="metal" if is_raiden else "armor", spec=1.85 if is_raiden else 1.55, shiny=78.0 if is_raiden else 64.0, rot_y=-90.0 * side, rot_z=-26.0, status_tint=True)
+            add(f"{pfx}pauldron", self.bevel_box, (0.0, 0.072, side * 0.055), (0.145, 0.028, 0.125), gold_trim if (is_scorpion or is_raiden) else dark_steel, mat="metal", spec=1.9, shiny=86.0, rot_x=-side * 18.0)
             if is_scorpion:
                 add(f"{pfx}pauldron", self.cone, (0.0, 0.105, side * 0.068), (0.032, 0.065, 0.032), gold_trim, mat="metal", spec=2.0, shiny=92.0, rot_x=-side * 24.0)
             elif is_subzero:
@@ -500,10 +538,11 @@ class FighterAssets:
 # Projectiles, Scorpion's 3D Chained Harpoon Spear & Particle System
 # ---------------------------------------------------------------------------
 PROJ_COLORS = {
-    "fire": ((1.0, 0.92, 0.55), (1.0, 0.36, 0.04), (1.0, 0.48, 0.08)),
-    "ice":  ((0.80, 0.98, 1.0), (0.12, 0.72, 1.0), (0.18, 0.85, 1.0)),
-    "acid": ((0.82, 1.0, 0.55), (0.15, 0.92, 0.18), (0.25, 1.0, 0.25)),
-    "soul": ((0.75, 1.0, 0.82), (0.92, 0.12, 0.28), (0.95, 0.22, 0.38)),
+    "fire":      ((1.0, 0.92, 0.55), (1.0, 0.36, 0.04), (1.0, 0.48, 0.08)),
+    "ice":       ((0.80, 0.98, 1.0), (0.12, 0.72, 1.0), (0.18, 0.85, 1.0)),
+    "acid":      ((0.82, 1.0, 0.55), (0.15, 0.92, 0.18), (0.25, 1.0, 0.25)),
+    "soul":      ((0.75, 1.0, 0.82), (0.92, 0.12, 0.28), (0.95, 0.22, 0.38)),
+    "lightning": ((0.92, 0.99, 1.0), (0.24, 0.78, 1.0), (0.38, 0.88, 1.0)),
 }
 
 
@@ -517,7 +556,7 @@ class Projectile:
         self.z = 0.0
         self.direction = direction
         self.kind = kind
-        self.speed = 10.4 if kind in ("fire", "soul") else 9.5
+        self.speed = 11.4 if kind == "lightning" else (10.4 if kind in ("fire", "soul") else 9.5)
         self.radius = 0.36
         self.alive = True
         self.age = 0.0
@@ -618,12 +657,172 @@ class HarpoonSpear:
                 self.tip_x += math.copysign(18.0 * dt, diff)
 
 
+class ArcaneAnomaly:
+    """Graphical L1 / [Q] Elemental Arcane Art: 3D Sky Thunderbolt, Hellfire Pillar, Glacial Spire, Acid Rain & Soul Vortex!"""
+
+    def __init__(self, owner: "Fighter", target: "Fighter"):
+        self.owner = owner
+        self.target = target
+        self.kind = owner.archetype
+        self.x = max(PitArena.STAGE_LEFT + 0.5, min(PitArena.STAGE_RIGHT - 0.5, target.x))
+        self.y = PitArena.GROUND_Y
+        self.z = 0.0
+        self.age = 0.0
+        self.duration = 0.76
+        self.strike_time = 0.14
+        self.has_struck = False
+        self.alive = True
+        self.just_detonated = False
+
+    def light_color(self) -> tuple[float, float, float]:
+        return {
+            "raiden":   (0.42, 0.88, 1.00),
+            "scorpion": (1.00, 0.46, 0.08),
+            "subzero":  (0.24, 0.88, 1.00),
+            "reptile":  (0.25, 1.00, 0.28),
+            "ermac":    (0.95, 0.20, 0.42),
+        }.get(self.kind, (0.5, 0.85, 1.0))
+
+    def update(self, dt: float, fx: "CombatFXSystem", sfx_out: list[str], callout_out: list[str]):
+        self.age += dt
+        self.just_detonated = False
+        if self.age >= self.duration:
+            self.alive = False
+            return
+
+        if (not self.has_struck) and self.age >= self.strike_time:
+            self.has_struck = True
+            self.just_detonated = True
+            lcol = self.light_color()
+
+            snd_callout = {
+                "raiden":   ("thunderbolt", "THUNDER TAKE YOU!"),
+                "scorpion": ("fireball",    "HELLFIRE PILLAR!"),
+                "subzero":  ("iceball",     "GLACIAL SPIRE!"),
+                "reptile":  ("acid",        "VENOM TEMPEST!"),
+                "ermac":    ("telekinesis", "SOUL VORTEX!"),
+            }
+            snd, call_txt = snd_callout.get(self.kind, ("thunderbolt", "ARCANE STRIKE!"))
+            sfx_out.append(snd)
+            callout_out.append(call_txt)
+
+            fx.spawn_impact_light(self.x, 1.65, lcol, intensity=5.2, duration=0.42)
+            fx.spawn_shockwave(self.x, 0.03, 0.0, lcol, max_scale=2.25, duration=0.38, ground=True)
+            fx.spawn_burst(self.x, 0.85, 0.0, lcol, count=32, speed=7.6, gravity=11.0, size=0.088)
+
+            decal_cfg = {
+                "raiden":   ((0.05, 0.06, 0.09), (0.20, 0.48, 0.78)),
+                "scorpion": ((0.06, 0.03, 0.02), (0.52, 0.16, 0.02)),
+                "subzero":  ((0.35, 0.88, 1.00), (0.12, 0.44, 0.62)),
+                "reptile":  ((0.16, 0.72, 0.16), (0.10, 0.48, 0.10)),
+                "ermac":    ((0.18, 0.04, 0.08), (0.42, 0.08, 0.22)),
+            }
+            dc, dem = decal_cfg.get(self.kind, ((0.06, 0.06, 0.08), (0.2, 0.4, 0.6)))
+            fx.spawn_decal(self.x, 0.0, dc, emissive=dem, radius=0.68, alpha=0.80)
+
+            # Hit detection against opponent within arcane eruption cylinder!
+            if self.target.state != "KO" and abs(self.target.x - self.x) <= 1.25 and self.target.y <= 2.45:
+                if self.target.blocking:
+                    self.target.hp = max(1.0, self.target.hp - 3.5)
+                    self.target.block_recoil_timer = 0.24
+                    self.target.vx = (1.0 if self.target.x >= self.owner.x else -1.0) * 2.8
+                    sfx_out.append("block")
+                    fx.spawn_burst(self.target.x, 1.15, 0.0, (0.82, 0.94, 1.0), count=16, speed=5.2)
+                else:
+                    dmg = {"raiden": 17.0, "scorpion": 16.0, "subzero": 12.0, "reptile": 12.0, "ermac": 16.0}.get(self.kind, 15.0)
+                    self.target.hp = max(1.0 if self.target.hp > dmg else 0.0, self.target.hp - dmg)
+                    self.target.stealth_timer = 0.0
+                    self.target.current_move = None
+                    self.target.hit_jolt_timer = 0.16
+                    self.owner.combo_count = self.owner.combo_count + 1 if self.owner.combo_timer > 0.0 else 1
+                    self.owner.combo_timer = 1.45
+
+                    push_dir = 1.0 if self.target.x >= self.owner.x else -1.0
+                    if self.kind == "subzero" and self.target.hp > 0.0:
+                        self.target.freeze_timer = 1.20
+                        self.target.state = "IDLE"
+                    elif self.kind == "reptile" and self.target.hp > 0.0:
+                        self.target.poison_timer = 3.0
+                        self.target.vx = push_dir * 3.2
+                        self.target.vy = 4.5
+                        self.target.y += 0.03
+                        self.target.state = "HIT_STUN"
+                        self.target.state_time = 0.0
+                        self.target._stun_duration = 0.38
+                    else:
+                        if self.kind == "scorpion":
+                            self.target.burn_timer = 1.8
+                        self.target.vx = push_dir * 3.6
+                        self.target.vy = 7.4 if self.kind in ("raiden", "scorpion", "ermac") else 4.8
+                        self.target.y += 0.03
+                        self.target.state = "KNOCKDOWN" if self.target.hp > 0.0 else "KO"
+                        self.target.state_time = 0.0
+
+
+class VerletRibbon:
+    """Lightweight 3D Verlet Spring-Chain Cloth Simulator for Ninja Headbands & Raiden Thunder Sashes!"""
+
+    def __init__(self, num_nodes: int = 5, seg_len: float = 0.095):
+        self.num_nodes = num_nodes
+        self.seg_len = seg_len
+        self.pos = [glm.vec3(0.0, 1.5, 0.0) for _ in range(num_nodes)]
+        self.prev = [glm.vec3(0.0, 1.5, 0.0) for _ in range(num_nodes)]
+        self.initialized = False
+
+    def reset(self, anchor: glm.vec3, trail_dir: glm.vec3):
+        for i in range(self.num_nodes):
+            p = anchor + trail_dir * (i * self.seg_len)
+            self.pos[i] = glm.vec3(p)
+            self.prev[i] = glm.vec3(p)
+        self.initialized = True
+
+    def step(self, anchor: glm.vec3, dt: float, wind: glm.vec3, body_center: glm.vec3, trail_dir: glm.vec3):
+        if not self.initialized or glm.distance(self.pos[0], anchor) > 1.6:
+            self.reset(anchor, trail_dir)
+            return
+
+        dt_c = min(max(dt, 0.001), 0.033)
+        self.pos[0] = glm.vec3(anchor)
+        self.prev[0] = glm.vec3(anchor)
+
+        accel = glm.vec3(0.0, -13.5, 0.0) + wind
+        for i in range(1, self.num_nodes):
+            cur = self.pos[i]
+            vel = (cur - self.prev[i]) * 0.89
+            self.prev[i] = glm.vec3(cur)
+            self.pos[i] = cur + vel + accel * (dt_c * dt_c)
+
+        # Iterative distance & body-collision constraints keep cloth taut & non-clipping
+        for _ in range(3):
+            self.pos[0] = glm.vec3(anchor)
+            for i in range(self.num_nodes - 1):
+                p1, p2 = self.pos[i], self.pos[i + 1]
+                delta = p2 - p1
+                d = float(glm.length(delta))
+                if d > 1e-5:
+                    corr = delta * ((d - self.seg_len) / d)
+                    if i == 0:
+                        self.pos[i + 1] = p2 - corr
+                    else:
+                        self.pos[i] = p1 + corr * 0.45
+                        self.pos[i + 1] = p2 - corr * 0.55
+
+            for i in range(1, self.num_nodes):
+                rel = self.pos[i] - body_center
+                rd = float(glm.length(rel))
+                if 1e-4 < rd < 0.21:
+                    self.pos[i] = body_center + (rel / rd) * 0.21
+                if self.pos[i].y < 0.03:
+                    self.pos[i].y = 0.03
+
+
 class CombatFXSystem:
-    """Manages 3D projectiles, spears, HDR velocity sparks, 3D shockwave rings, swing ribbons, impact lights & decals."""
+    """Manages 3D projectiles, spears, L1 Arcane anomalies, HDR sparks, shockwaves, swing ribbons, lights & decals."""
 
     def __init__(self):
         self.projectiles: list[Projectile] = []
         self.spears: list[HarpoonSpear] = []
+        self.arcane_zones: list[ArcaneAnomaly] = []
         self.particles: list[dict] = []
         self.shock_rings: list[dict] = []
         self.impact_lights: list[dict] = []
@@ -634,6 +833,7 @@ class CombatFXSystem:
     def clear(self):
         self.projectiles.clear()
         self.spears.clear()
+        self.arcane_zones.clear()
         self.particles.clear()
         self.shock_rings.clear()
         self.impact_lights.clear()
@@ -733,6 +933,10 @@ class CombatFXSystem:
         for sp in self.spears:
             sp.update(dt, self, sfx_out, callout_out)
         self.spears = [sp for sp in self.spears if sp.alive]
+
+        for az in self.arcane_zones:
+            az.update(dt, self, sfx_out, callout_out)
+        self.arcane_zones = [az for az in self.arcane_zones if az.alive]
 
         alive_parts = []
         for pt in self.particles:
@@ -869,6 +1073,122 @@ class CombatFXSystem:
             mt = glm.scale(mt, glm.vec3(0.20, 0.46, 0.20))
             shader.set_mat4("model", mt)
             assets.cone.draw()
+
+        # 2b. Draw 3D Graphical L1 / [Q] Arcane Anomalies (Sky Thunderbolt, Hellfire Pillar, Glacial Spire, etc.)!
+        ident = glm.mat4(1.0)
+        for az in self.arcane_zones:
+            prog = min(1.0, az.age / max(az.duration, 1e-4))
+            fade = max(0.0, 1.0 - max(0.0, (prog - 0.55) / 0.45))
+            lcol = az.light_color()
+
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            # Glowing arcane ground summoning sigil ring
+            shader.set_vec3("baseColor", 0.04, 0.04, 0.06)
+            shader.set_vec3("emissiveColor", lcol[0] * 1.9, lcol[1] * 1.9, lcol[2] * 1.9)
+            shader.set_float("alpha", 0.78 * fade)
+            msig = glm.translate(ident, glm.vec3(az.x, 0.022, 0.0))
+            msig = glm.rotate(msig, az.age * 7.5, glm.vec3(0.0, 1.0, 0.0))
+            msig = glm.scale(msig, glm.vec3(1.85, 1.0, 1.85))
+            shader.set_mat4("model", msig)
+            assets.shock_ring.draw()
+
+            if az.has_struck:
+                erupt_t = min(1.0, (az.age - az.strike_time) / 0.14)
+                if az.kind == "raiden":
+                    # Towering 11-segment Jagged 3D HDR Sky Lightning Bolt + Forked Branches + Hand Chain Arc!
+                    q_seed = int(az.age * 38.0)
+                    shader.set_float("alpha", 0.95 * fade)
+                    p_prev = glm.vec3(az.x + 0.25 * math.sin(q_seed), 6.9, 0.0)
+                    for seg in range(1, 12):
+                        u_b = seg / 11.0
+                        jit_x = (0.42 * math.sin(q_seed * 2.9 + seg * 3.1)) if seg < 11 else 0.0
+                        jit_z = (0.24 * math.cos(q_seed * 4.3 + seg * 2.2)) if seg < 11 else 0.0
+                        pt_b = glm.vec3(az.x + jit_x, 6.9 * (1.0 - u_b), jit_z)
+                        diff = pt_b - p_prev
+                        slen = max(0.05, float(glm.length(diff)))
+                        mid = (p_prev + pt_b) * 0.5
+                        ang_b = math.atan2(float(diff.y), float(diff.x)) - math.pi * 0.5
+                        # Bright white-cyan plasma core
+                        shader.set_vec3("emissiveColor", 1.75, 2.25, 2.85)
+                        mb = glm.scale(glm.rotate(glm.translate(ident, mid), ang_b, glm.vec3(0.0, 0.0, 1.0)), glm.vec3(0.11 * fade + 0.03, slen * 1.05, 0.11 * fade + 0.03))
+                        shader.set_mat4("model", mb)
+                        assets.cylinder.draw()
+                        # Secondary forked lightning branch at mid-altitude!
+                        if seg in (4, 7):
+                            br_dir = 1.0 if seg == 4 else -1.0
+                            b_end = pt_b + glm.vec3(br_dir * 0.95, -0.95, 0.15 * br_dir)
+                            bd = b_end - pt_b
+                            blen = float(glm.length(bd))
+                            bang = math.atan2(float(bd.y), float(bd.x)) - math.pi * 0.5
+                            shader.set_vec3("emissiveColor", 0.65, 1.65, 2.55)
+                            mbr = glm.scale(glm.rotate(glm.translate(ident, (pt_b + b_end) * 0.5), bang, glm.vec3(0.0, 0.0, 1.0)), glm.vec3(0.05, blen, 0.05))
+                            shader.set_mat4("model", mbr)
+                            assets.cylinder.draw()
+                        p_prev = pt_b
+                    # Ground plasma impact dome
+                    shader.set_float("alpha", 0.45 * fade)
+                    shader.set_vec3("emissiveColor", 0.75, 1.75, 2.45)
+                    md = glm.scale(glm.translate(ident, glm.vec3(az.x, 0.15, 0.0)), glm.vec3(1.45 * erupt_t, 1.35 * erupt_t, 1.45 * erupt_t))
+                    shader.set_mat4("model", md)
+                    assets.sphere.draw()
+
+                elif az.kind == "scorpion":
+                    # Swirling 3D HDR Hellfire Vortex Pillar + Magma Rings!
+                    for li in range(6):
+                        ly = 0.25 + li * 0.58 * erupt_t
+                        rad_f = (0.72 - li * 0.07) * (0.85 + 0.15 * math.sin(az.age * 24.0 + li))
+                        sw_x = 0.12 * math.sin(az.age * 19.0 + li * 1.3)
+                        shader.set_float("alpha", (0.72 - li * 0.07) * fade)
+                        shader.set_vec3("emissiveColor", 2.15, 0.78 - li * 0.08, 0.10)
+                        mf = glm.scale(glm.translate(ident, glm.vec3(az.x + sw_x, ly, 0.0)), glm.vec3(rad_f, 0.88, rad_f))
+                        shader.set_mat4("model", mf)
+                        assets.cone.draw()
+
+                elif az.kind == "subzero":
+                    # 5 Giant Translucent Crystalline Ice Spires Erupting from the Floor!
+                    shader.set_vec3("baseColor", 0.45, 0.92, 1.0)
+                    shader.set_vec3("emissiveColor", 0.38, 1.45, 2.05)
+                    shader.set_float("alpha", 0.78 * fade)
+                    for ox, h_s, r_s, tilt in ((0.0, 2.55, 0.58, 0.0), (-0.42, 1.85, 0.42, 16.0), (0.42, 1.85, 0.42, -16.0), (-0.76, 1.25, 0.30, 28.0), (0.76, 1.25, 0.30, -28.0)):
+                        cur_h = h_s * erupt_t
+                        ms = glm.translate(ident, glm.vec3(az.x + ox, cur_h * 0.46, 0.0))
+                        ms = glm.rotate(ms, math.radians(tilt), glm.vec3(0.0, 0.0, 1.0))
+                        ms = glm.scale(ms, glm.vec3(r_s, cur_h, r_s))
+                        shader.set_mat4("model", ms)
+                        assets.cone.draw()
+
+                elif az.kind == "reptile":
+                    # Diagonal Shower of 7 Glowing 3D Venomous Acid Meteors + Rising Toxic Globules!
+                    shader.set_vec3("emissiveColor", 0.45, 2.05, 0.38)
+                    shader.set_float("alpha", 0.85 * fade)
+                    for mi in range(7):
+                        fall_u = ((az.age * 2.8 + mi * 0.27) % 1.0)
+                        mx = az.x + (mi - 3) * 0.28 + (1.0 - fall_u) * (-0.55 * az.owner.facing)
+                        my = 4.6 * (1.0 - fall_u) + 0.12
+                        mz = 0.22 * math.sin(mi * 2.1)
+                        mm = glm.scale(glm.translate(ident, glm.vec3(mx, my, mz)), glm.vec3(0.24, 0.38, 0.24))
+                        shader.set_mat4("model", mm)
+                        assets.sphere.draw()
+
+                else:  # ermac
+                    # Double-Helix Tornado of 8 Spectral Souls Orbiting Target!
+                    for si in range(8):
+                        ang_s = az.age * 12.5 + si * (math.pi * 0.25)
+                        sy = 0.25 + (si / 7.0) * 2.35 * erupt_t
+                        sr = (0.85 - 0.35 * prog) * (0.65 + 0.35 * (si / 7.0))
+                        sx = az.x + sr * math.cos(ang_s)
+                        sz = sr * math.sin(ang_s)
+                        if si % 2 == 0:
+                            shader.set_vec3("emissiveColor", 0.38, 2.05, 0.82)
+                        else:
+                            shader.set_vec3("emissiveColor", 2.05, 0.25, 0.48)
+                        shader.set_float("alpha", 0.86 * fade)
+                        mso = glm.scale(glm.translate(ident, glm.vec3(sx, sy, sz)), glm.vec3(0.24, 0.28, 0.24))
+                        shader.set_mat4("model", mso)
+                        assets.sphere.draw()
+
+            GL.glDisable(GL.GL_BLEND)
 
         # 3. Draw Velocity-Stretched HDR Sparks & Blood Droplets
         shader.set_float("alpha", 1.0)
@@ -1033,6 +1353,35 @@ class Fighter:
             "head": glm.vec3(self.x, 1.65, 0.0),
             "chest": glm.vec3(self.x, 1.15, 0.0),
         }
+        self.cloth_ribbons = [VerletRibbon(num_nodes=5, seg_len=0.095), VerletRibbon(num_nodes=5, seg_len=0.095)]
+
+    def step_cloth(self, dt: float, stage_key: str = "the_pit"):
+        """Updates real-time 3D Verlet spring-chain cloth streamers with inertia, gravity & stage wind!"""
+        J = getattr(self, "_joints", None)
+        if not J:
+            return
+        wind_x = 0.0
+        if stage_key == "frost_shrine":
+            wind_x = 2.8 + 0.9 * math.sin(self.anim_clock * 3.1)
+        elif stage_key == "sky_temple":
+            wind_x = 3.4 + 1.2 * math.sin(self.anim_clock * 4.2)
+        else:
+            wind_x = 0.45 * math.sin(self.anim_clock * 2.2)
+        wind = glm.vec3(wind_x, 0.35 * math.sin(self.anim_clock * 5.4), 0.25 * math.cos(self.anim_clock * 3.7))
+        trail = glm.vec3(-self.facing * 0.85, -0.45, 0.0)
+
+        if self.archetype == "raiden":
+            # Raiden's Twin Flowing Thunder-God Obi Sash Ribbons anchored at waist!
+            body_c = glm.vec3(J["pelvis"] * glm.vec4(0.0, -0.08, 0.0, 1.0))
+            for idx_c, z_s in enumerate((0.15, -0.15)):
+                anc = glm.vec3(J["pelvis"] * glm.vec4(-0.12, 0.02, z_s, 1.0))
+                self.cloth_ribbons[idx_c].step(anc, dt, wind, body_c, trail)
+        else:
+            # Iconic MK Ninja Flowing Headband Streamers anchored at back of cowl!
+            body_c = glm.vec3(J["head"] * glm.vec4(0.0, 0.08, 0.0, 1.0))
+            for idx_c, z_s in enumerate((0.038, -0.038)):
+                anc = glm.vec3(J["head"] * glm.vec4(-0.138, 0.145 - 0.016 * idx_c, z_s, 1.0))
+                self.cloth_ribbons[idx_c].step(anc, dt, wind, body_c, trail)
 
     def tick_visual_jolts(self, raw_dt: float):
         """Advances hit-stop impact vibration & block shudder even while sim_dt is frozen."""
@@ -1061,8 +1410,13 @@ class Fighter:
         if self.state != "ATTACK" or self.current_move is None or self.move_has_hit:
             return None
         mv = self.current_move
-        # Scorpion & Ermac handle SIGNATURE via HarpoonSpear / Telekinesis rather than foot hitbox
+        # Scorpion & Ermac handle SIGNATURE via HarpoonSpear / Telekinesis rather than limb hitbox
         if mv.name == "SIGNATURE" and self.archetype in ("scorpion", "ermac"):
+            return None
+        if mv.name == "SIGNATURE" and self.archetype == "raiden":
+            if mv.startup <= self.state_time <= (mv.startup + mv.active):
+                center = glm.vec3(self.x + self.facing * 0.65, self.y + 1.05, 0.0)
+                return (center, 0.56, mv)
             return None
         if mv.limb == "none":
             return None
@@ -1094,6 +1448,9 @@ class Fighter:
 
         if cmd.get("xray") and self.meter >= MOVES["XRAY"].meter_cost:
             self._start_move("XRAY", sfx_out)
+            return
+        if cmd.get("arcane") and self.meter >= MOVES["ARCANE"].meter_cost:
+            self._start_move("ARCANE", sfx_out)
             return
         if cmd.get("signature") and self.meter >= MOVES["SIGNATURE"].meter_cost:
             self._start_move("SIGNATURE", sfx_out)
@@ -1173,6 +1530,9 @@ class Fighter:
                     self.vx = self.facing * 7.5
                     self.stealth_timer = 3.0        # Chameleon Stealth Invisibility!
                     sfx_out.append("acid")
+                elif self.archetype == "raiden":
+                    self.vx = self.facing * 13.0    # Raiden's Iconic Horizontal "ELECTRIC FLY!" Torpedo!
+                    sfx_out.append("thunderbolt")
                 else:
                     self.vx = 0.0
             else:
@@ -1230,16 +1590,19 @@ class Fighter:
                 sfx_out.append("hit_heavy")
                 fx.spawn_burst(self.x, 0.2, 0.0, (0.95, 0.18, 0.30), count=24, speed=6.5)
             self._update_joint_matrices()
+            self.step_cloth(dt, stage_key)
             return
 
         if self.freeze_timer > 0.0:
             self.freeze_timer = max(0.0, self.freeze_timer - dt)
             self.vx *= 0.85
             self._update_joint_matrices()
+            self.step_cloth(dt, stage_key)
             return
 
         if self.state == "REELING":
             self._update_joint_matrices()
+            self.step_cloth(dt, stage_key)
             return
 
         # Spawn Elemental Projectile on SPECIAL (`H` key)
@@ -1251,15 +1614,24 @@ class Fighter:
                 fx.projectiles.append(Projectile(self.player_id, px, py, self.facing, self.proj_kind))
                 _, outer_c, _ = PROJ_COLORS[self.proj_kind]
                 fx.spawn_burst(px, py, 0.0, outer_c, count=12, speed=3.5, gravity=2.0)
-                snd_map = {"fire": "fireball", "ice": "iceball", "acid": "acid", "soul": "telekinesis"}
+                snd_map = {"fire": "fireball", "ice": "iceball", "acid": "acid", "soul": "telekinesis", "lightning": "thunderbolt"}
                 sfx_out.append(snd_map.get(self.proj_kind, "fireball"))
 
-        # Trigger Archetype Signature Power on SIGNATURE (`E` key)!
+        # Spawn Graphical L1 / [Q] Elemental Arcane Anomaly on ARCANE!
+        if self.state == "ATTACK" and self.current_move and self.current_move.name == "ARCANE":
+            if (not self.signature_triggered) and self.state_time >= self.current_move.startup:
+                self.signature_triggered = True
+                fx.arcane_zones.append(ArcaneAnomaly(self, opponent))
+                fx.spawn_shockwave(self.x, 0.03, 0.0, self.rim_color, max_scale=1.35, duration=0.26, ground=True)
+
+        # Trigger Archetype Signature Power on SIGNATURE (`E` / `R1`)!
         if self.state == "ATTACK" and self.current_move and self.current_move.name == "SIGNATURE":
             if self.archetype == "subzero" and fx.rng.random() < 0.72:
                 fx.spawn_burst(self.x, 0.08, 0.0, (0.35, 0.94, 1.0), count=3, speed=2.6, gravity=4.0, size=0.07)
                 if fx.rng.random() < 0.28:
                     fx.spawn_decal(self.x, 0.0, (0.35, 0.85, 1.0), emissive=(0.06, 0.26, 0.38), radius=0.30, alpha=0.45)
+            elif self.archetype == "raiden" and fx.rng.random() < 0.85:
+                fx.spawn_burst(self.x, 1.05, 0.0, (0.45, 0.92, 1.0), count=4, speed=3.8, gravity=0.0, size=0.075)
 
             if (not self.signature_triggered) and self.state_time >= self.current_move.startup:
                 self.signature_triggered = True
@@ -1268,6 +1640,9 @@ class Fighter:
                     sfx_out.append("spear_throw")
                     sfx_out.append("get_over_here")
                     callout_out.append("GET OVER HERE!")
+                elif self.archetype == "raiden":
+                    callout_out.append("ELECTRIC FLY!")
+                    fx.spawn_shockwave(self.x + self.facing * 0.4, 1.05, 0.0, (0.38, 0.90, 1.0), max_scale=1.35, duration=0.22)
                 elif self.archetype == "ermac":
                     sfx_out.append("telekinesis")
                     if abs(opponent.x - self.x) < 5.2 and opponent.state != "KO":
@@ -1287,7 +1662,7 @@ class Fighter:
         # Complete Attack / Combo Chain
         if self.state == "ATTACK" and self.current_move is not None:
             mv = self.current_move
-            is_slide = (mv.name == "SIGNATURE" and self.archetype in ("subzero", "reptile"))
+            is_slide = (mv.name == "SIGNATURE" and self.archetype in ("subzero", "reptile", "raiden"))
             if self.on_ground and not is_slide:
                 self.vx *= max(0.0, 1.0 - 9.0 * dt)
             elif is_slide and self.state_time > mv.startup + mv.active:
@@ -1332,6 +1707,11 @@ class Fighter:
                         self.freeze_timer = 3.5
                         fx.spawn_burst(self.x, self.y + 0.35, 0.0, (0.38, 0.94, 1.0), count=40, speed=8.0, gravity=15.0)
                         fx.spawn_shockwave(self.x, self.y + 0.08, 0.0, (0.35, 0.92, 1.0), max_scale=2.1, duration=0.35, ground=True)
+                    elif stage_key == "sky_temple":
+                        sfx_out.append("thunderbolt")
+                        fx.spawn_burst(self.x, self.y + 0.4, 0.0, (0.45, 0.92, 1.0), count=48, speed=9.2, gravity=10.0)
+                        fx.spawn_shockwave(self.x, self.y + 0.08, 0.0, (0.48, 0.90, 1.0), max_scale=2.6, duration=0.42, ground=True)
+                        fx.spawn_impact_light(self.x, self.y + 1.2, (0.45, 0.90, 1.0), intensity=5.5, duration=0.45)
                     else:
                         sfx_out.append("hit_heavy")
                         fx.spawn_burst(self.x, self.y + 0.3, 0.0, (0.85, 0.04, 0.06), count=36, speed=7.5, kind="blood")
@@ -1369,6 +1749,22 @@ class Fighter:
                 self.facing = 1 if opponent.x > self.x else -1
 
         self._update_joint_matrices()
+        self.step_cloth(dt, stage_key)
+
+        # Ambient Thunder-God hand sparks on Raiden!
+        if self.archetype == "raiden" and self.hp > 0.0 and fx.rng.random() < 0.18:
+            fp = self.limb_world_pos["lead_fist" if fx.rng.random() < 0.5 else "rear_fist"]
+            fx.particles.append({
+                "x": float(fp.x) + float(fx.rng.uniform(-0.05, 0.05)),
+                "y": float(fp.y) + float(fx.rng.uniform(-0.05, 0.05)),
+                "z": float(fp.z) + float(fx.rng.uniform(-0.05, 0.05)),
+                "vx": float(fx.rng.uniform(-1.2, 1.2)),
+                "vy": float(fx.rng.uniform(0.4, 1.8)),
+                "vz": float(fx.rng.uniform(-0.8, 0.8)),
+                "color": (0.55, 0.95, 1.25),
+                "life": 0.14, "max_life": 0.14, "gravity": 0.0, "size": 0.042,
+                "kind": "spark",
+            })
 
         # Record 3D limb swing motion-trail ribbon during active attack arcs!
         if self.state == "ATTACK" and self.current_move is not None:
@@ -1618,10 +2014,34 @@ class Fighter:
                     pose["torso_pitch"] = -12.0 * ext_pos
                     pose["r_sh_pitch"] = 136.0 * ext_pos; pose["r_elb"] = 24.0
                     pose["l_sh_pitch"] = 132.0 * ext_pos; pose["l_elb"] = 24.0
+                elif self.archetype == "raiden":
+                    # Iconic Horizontal "ELECTRIC FLY!" Torpedo Superfly Pose!
+                    pose["pelvis_y"] = 1.05
+                    pose["pelvis_lean"] = 78.0 * ext_pos
+                    pose["torso_pitch"] = 12.0 * ext_pos
+                    pose["head_pitch"] = -52.0 * ext_pos
+                    pose["l_sh_pitch"] = 172.0 * ext_pos; pose["l_elb"] = 8.0
+                    pose["r_sh_pitch"] = 172.0 * ext_pos; pose["r_elb"] = 8.0
+                    pose["l_hip"] = -14.0 * ext_pos; pose["r_hip"] = -18.0 * ext_pos
+                    pose["l_knee"] = -6.0; pose["r_knee"] = -6.0
                 else:
                     pose["pelvis_y"] = 0.64
                     pose["torso_pitch"] = 28.0 * ext_pos
                     pose["l_hip"] = 76.0 * ext_pos; pose["l_knee"] = -10.0
+
+            elif mv.name == "ARCANE":
+                # Heroic Skyward / Ground-Channelling Arcane Invocation Pose!
+                pose["pelvis_y"] = 0.84 - 0.08 * wind + 0.10 * ext_pos
+                pose["body_yaw"] = 24.0 * (1.0 - 0.65 * ext_pos)
+                pose["torso_pitch"] = 18.0 * wind - 22.0 * ext_pos
+                pose["head_pitch"] = 12.0 * wind - 26.0 * ext_pos
+                pose["l_sh_pitch"] = 22.0 * wind + 154.0 * ext_pos
+                pose["r_sh_pitch"] = 18.0 * wind + 158.0 * ext_pos
+                pose["l_sh_roll"] = 24.0 * ext_pos
+                pose["r_sh_roll"] = -24.0 * ext_pos
+                pose["l_elb"] = 96.0 * (1.0 - 0.78 * ext_pos)
+                pose["r_elb"] = 96.0 * (1.0 - 0.78 * ext_pos)
+                pose["l_knee"] = -28.0; pose["r_knee"] = -24.0
 
             elif mv.name == "XRAY":
                 # Crushing Bone-Breaker Lunging Haymaker (chest open toward camera!)
@@ -1868,7 +2288,7 @@ class Fighter:
         hand_open_flag = int(
             self.state == "ATTACK"
             and self.current_move is not None
-            and (self.current_move.name == "SPECIAL" or (self.current_move.name == "SIGNATURE" and is_ermac))
+            and (self.current_move.name in ("SPECIAL", "ARCANE") or (self.current_move.name == "SIGNATURE" and self.archetype in ("ermac", "raiden")))
         )
 
         # 1. Draw pre-merged anatomical & armor batches per joint (fast GPU path!)
@@ -1899,13 +2319,25 @@ class Fighter:
             m_lb1 = glm.rotate(glm.translate(J["pelvis"], glm.vec3(-0.145, 0.01, 0.0)), math.radians(back_a1), glm.vec3(0.0, 0.0, 1.0))
             dyn_part(assets.bevel_box, m_lb1, (0.0, -0.15, 0.0), (0.030, 0.30, 0.185), armor, mat="armor", spec=1.2, shiny=46.0, emissive=status_em, alpha=body_alpha)
 
-            for idx_r, (z_r, base_ang, ph) in enumerate(((0.036, -16.0, 0.0), (-0.036, -28.0, 1.3))):
-                w1 = 12.0 * math.sin(t * 6.8 + ph) + move_drag * 0.7
-                w2 = 16.0 * math.sin(t * 6.8 + ph - 1.1) + move_drag * 0.5
-                mr1 = glm.rotate(glm.translate(J["head"], glm.vec3(-0.140, 0.144 - 0.018 * idx_r, z_r)), math.radians(base_ang + w1), glm.vec3(0.0, 0.0, 1.0))
-                dyn_part(assets.bevel_box, mr1, (-0.085, 0.0, 0.0), (0.175, 0.036, 0.026), armor, mat="armor", spec=1.15, alpha=body_alpha)
-                mr2 = glm.rotate(glm.translate(mr1, glm.vec3(-0.165, 0.0, 0.0)), math.radians(w2), glm.vec3(0.0, 0.0, 1.0))
-                dyn_part(assets.bevel_box, mr2, (-0.080, 0.0, 0.0), (0.165, 0.030, 0.020), armor, mat="armor", spec=1.15, alpha=body_alpha)
+            # Real-time 3D Verlet Spring-Chain Cloth Streamers (Headbands for Ninjas / Thunder Obi Ribbons for Raiden!)
+            rib_col = (0.14, 0.15, 0.20) if self.archetype == "raiden" else armor
+            rib_em = (0.04, 0.16, 0.32) if self.archetype == "raiden" else status_em
+            set_draw_state("armor", rib_col, 1.15, 42.0, rib_em, body_alpha)
+            for rib in self.cloth_ribbons:
+                if not rib.initialized:
+                    continue
+                for ni in range(rib.num_nodes - 1):
+                    p_a, p_b = rib.pos[ni], rib.pos[ni + 1]
+                    seg_v = p_b - p_a
+                    slen = max(0.02, float(glm.length(seg_v)))
+                    mid_p = (p_a + p_b) * 0.5
+                    ang_xy = math.atan2(float(seg_v.y), float(seg_v.x))
+                    taper = 1.0 - 0.28 * (ni / max(rib.num_nodes - 1, 1))
+                    m_seg = glm.translate(glm.mat4(1.0), mid_p)
+                    m_seg = glm.rotate(m_seg, ang_xy, glm.vec3(0.0, 0.0, 1.0))
+                    m_seg = glm.scale(m_seg, glm.vec3(slen * 1.12, 0.036 * taper, 0.024 * taper))
+                    shader.set_mat4("model", m_seg)
+                    assets.bevel_box.draw()
 
             if is_ermac:
                 pulse = 0.75 + 0.25 * math.sin(t * 6.0)
@@ -1985,6 +2417,15 @@ def resolve_combat(
         "shock_world": None, "zoom_punch": 0.0,
     }
 
+    for az in fx.arcane_zones:
+        if az.just_detonated:
+            events["shake"] = max(events["shake"], 0.36)
+            events["flash"] = max(events["flash"], 0.45)
+            events["zoom_punch"] = max(events["zoom_punch"], 0.48)
+            events["shock_world"] = (az.x, 1.0, 0.0)
+            if finish_him_window and abs(az.target.x - az.x) <= 1.25 and not az.target.blocking:
+                _handle_ko_or_finisher(az.owner, az.target, az.owner.facing * 5.8, 10.2, True, events)
+
     if not f1.pit_falling and not f2.pit_falling:
         dx = f2.x - f1.x
         min_sep = 0.72
@@ -2037,7 +2478,7 @@ def resolve_combat(
                 fx.spawn_impact_light(p.x, p.y, (0.7, 0.9, 1.0), intensity=2.6)
                 events["shake"] = max(events["shake"], 0.14)
             else:
-                dmg_map = {"fire": 14.0, "ice": 10.0, "acid": 9.0, "soul": 15.0}
+                dmg_map = {"fire": 14.0, "ice": 10.0, "acid": 9.0, "soul": 15.0, "lightning": 14.0}
                 defender.hp = max(0.0, defender.hp - dmg_map.get(p.kind, 12.0))
                 attacker.meter = min(Fighter.MAX_METER, attacker.meter + 10.0)
                 defender.hit_jolt_timer = 0.12

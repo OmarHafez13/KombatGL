@@ -323,11 +323,13 @@ class AIFighterController:
                 cmd["kick"] = True
         elif act == 7 and pulse:                # UPPERCUT
             cmd["uppercut"] = True
-        elif act == 8 and pulse:                # SPECIAL, SIGNATURE, or XRAY
+        elif act == 8 and pulse:                # SPECIAL, ARCANE (L1), SIGNATURE (R1), or XRAY
             if me.meter >= 75.0 and dist < 2.15:
                 cmd["xray"] = True
-            elif me.meter >= 25.0 and 2.1 <= dist <= 4.6 and self.rng.random() < 0.45:
-                cmd["signature"] = True         # AI uses Spear Pull / Ice Slide / Telekinesis!
+            elif me.meter >= 28.0 and 1.8 <= dist <= 5.8 and self.rng.random() < 0.36:
+                cmd["arcane"] = True            # AI unleashes Graphical L1 Arcane Art!
+            elif me.meter >= 25.0 and 2.1 <= dist <= 4.8 and self.rng.random() < 0.48:
+                cmd["signature"] = True         # AI uses Spear Pull / Ice Slide / Electric Fly / Telekinesis!
             else:
                 cmd["special"] = True
         return cmd
