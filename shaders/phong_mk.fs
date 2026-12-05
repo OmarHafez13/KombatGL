@@ -24,8 +24,11 @@ struct PointLight {
 
 uniform sampler2D diffuseMap;
 uniform sampler2D specularMap;
+uniform sampler2D normalMap;
 uniform bool useTexture;
 uniform bool useSpecularMap;
+uniform bool useNormalMap;
+uniform float normalStrength;
 
 uniform vec3 baseColor;
 uniform vec3 emissiveColor;
@@ -46,9 +49,9 @@ uniform vec3 fogColor;
 uniform float fogDensity;
 
 // CS352 Pipeline Debug Modes:
-// 0 = Full Lit Blinn-Phong + Specular + Rim + Fog
+// 0 = Full HDR Blinn-Phong + Tangent-Space Normal Map + Specular + Rim + Fog
 // 1 = Unlit Flat Color (Wireframe / Hitboxes)
-// 2 = World-Space Surface Normals
+// 2 = World-Space Perturbed Surface Normals (shows normal-mapped relief!)
 // 3 = Specular Map & Specular Highlights Only
 // 4 = Linearized Depth Buffer
 uniform int debugMode;
@@ -61,6 +64,31 @@ float linearizeDepth(float depth)
     return (2.0 * near * far) / (far + near - z * (far - near));
 }
 
+// Screen-space derivative Cotangent Frame (TBN) Normal Mapping (zero VBO stride changes!)
+vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv)
+{
+    vec3 mapN = texture(normalMap, uv).xyz * 2.0 - 1.0;
+    mapN.xy *= normalStrength;
+
+    vec3 dp1 = dFdx(worldPos);
+    vec3 dp2 = dFdy(worldPos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+
+    float maxLen2 = max(dot(T, T), dot(B, B));
+    if (maxLen2 < 1e-9) {
+        return N;
+    }
+    float invmax = inversesqrt(maxLen2);
+    mat3 TBN = mat3(T * invmax, B * invmax, N);
+    return normalize(TBN * mapN);
+}
+
 void main()
 {
     if (debugMode == 1) {
@@ -69,6 +97,10 @@ void main()
     }
 
     vec3 norm = normalize(Normal);
+    if (useNormalMap && normalStrength > 0.001) {
+        norm = perturbNormal(norm, FragPos, TexCoord);
+    }
+
     if (debugMode == 2) {
         FragColor = vec4(norm * 0.5 + 0.5, 1.0);
         return;
@@ -91,6 +123,13 @@ void main()
     }
 
     vec3 viewDir = normalize(viewPos - FragPos);
+    float ndv = max(dot(viewDir, norm), 0.0);
+    // Subtle Schlick grazing-angle Fresnel boost on wet stone & polished armor
+    float fresnelSpec = 1.0 + 0.45 * pow(1.0 - ndv, 4.0);
+
+    // Hemisphere Sky-to-Chasm Ambient Occlusion Shading
+    float upFactor = clamp(norm.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 ambientTotal = mix(dirLight.ambient * 0.52, dirLight.ambient * 1.28, upFactor) * albedo;
 
     // 1. Directional Moonlight (Blinn-Phong + Optional Subsurface Skin Wrap)
     vec3 lightDir = normalize(-dirLight.direction);
@@ -104,11 +143,10 @@ void main()
     vec3 halfwayDir = normalize(lightDir + viewDir);
     float spec = pow(max(dot(norm, halfwayDir), 0.0), max(shininess, 2.0));
 
-    vec3 ambientTotal = dirLight.ambient * albedo;
     vec3 diffuseTotal = dirLight.diffuse * (diff * albedo + sssTint * albedo);
-    vec3 specularTotal = dirLight.specular * spec * specMask;
+    vec3 specularTotal = dirLight.specular * spec * specMask * fresnelSpec;
 
-    // 2. Dynamic Point Lights (Flickering Fire Braziers + Flying Projectiles)
+    // 2. Dynamic Point Lights (Flickering Braziers + Projectiles + Transient Impact Flashes!)
     for (int i = 0; i < numPointLights; i++) {
         vec3 toLight = pointLights[i].position - FragPos;
         float dist = length(toLight);
@@ -124,7 +162,7 @@ void main()
         float pSpec = pow(max(dot(norm, pHalf), 0.0), max(shininess, 2.0));
 
         diffuseTotal += pointLights[i].color * pDiff * albedo * atten;
-        specularTotal += pointLights[i].color * pSpec * specMask * atten;
+        specularTotal += pointLights[i].color * pSpec * specMask * fresnelSpec * atten;
     }
 
     if (debugMode == 3) {
@@ -133,7 +171,7 @@ void main()
     }
 
     // 3. Martial-Arts Backlight / Fresnel Rim Glow
-    float rimFactor = pow(1.0 - max(dot(viewDir, norm), 0.0), 3.0);
+    float rimFactor = pow(1.0 - ndv, 3.0);
     vec3 rim = rimColor * rimFactor * rimStrength;
 
     vec3 color = ambientTotal + diffuseTotal + specularTotal + rim + emissiveColor;

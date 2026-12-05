@@ -10,6 +10,7 @@ Demonstrates CS352 Hierarchical 4x4 Matrix Transformations (Lab 06 extended to 3
 dynamic PointLight projectiles, 3D chained harpoon matrix stretching, GL_BLEND
 alpha stealth/ice/X-Ray skeleton rendering, and exact 3D joint-derived hitboxes!
 """
+import ctypes
 import math
 from dataclasses import dataclass
 
@@ -27,7 +28,9 @@ from glutils import (
     make_curved_plate_mesh,
     make_cylinder_mesh,
     make_limb_mesh,
+    make_ring_mesh,
     make_sphere_mesh,
+    make_splatter_mesh,
     make_torso_mesh,
     merge_transformed_meshes,
     texture_path,
@@ -188,16 +191,36 @@ class FighterAssets:
         self.armor_plate = make_curved_plate_mesh(
             arc_deg=132.0, thickness=0.08, top_taper=0.94, bot_taper=0.80, crown=0.05
         )
+        self.shock_ring = make_ring_mesh(inner_r=0.34, outer_r=0.50, segments=32)
+        self.decal_disc = make_splatter_mesh(segments=28)
 
-        # 512px procedural material textures (diffuse + specular maps)
+        # Dynamic VAO/VBO for smooth 3D martial-arts swing motion-trail ribbons
+        self.trail_vao = GL.glGenVertexArrays(1)
+        self.trail_vbo = GL.glGenBuffers(1)
+        GL.glBindVertexArray(self.trail_vao)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.trail_vbo)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, 64 * 8 * 4, None, GL.GL_STREAM_DRAW)
+        stride = 8 * 4
+        GL.glVertexAttribPointer(0, 3, GL.GL_FLOAT, GL.GL_FALSE, stride, ctypes.c_void_p(0))
+        GL.glEnableVertexAttribArray(0)
+        GL.glVertexAttribPointer(1, 3, GL.GL_FLOAT, GL.GL_FALSE, stride, ctypes.c_void_p(3 * 4))
+        GL.glEnableVertexAttribArray(1)
+        GL.glVertexAttribPointer(2, 2, GL.GL_FLOAT, GL.GL_FALSE, stride, ctypes.c_void_p(6 * 4))
+        GL.glEnableVertexAttribArray(2)
+        GL.glBindVertexArray(0)
+
+        # 512px procedural material textures (diffuse + specular + tangent-space normal maps!)
         self.armor_diff = load_texture(texture_path("ninja_armor_diffuse.png"))
         self.armor_spec = load_texture(texture_path("ninja_armor_specular.png"))
+        self.armor_norm = load_texture(texture_path("ninja_armor_normal.png"))
         self.cloth_diff = load_texture(texture_path("ninja_cloth_diffuse.png"))
         self.cloth_spec = load_texture(texture_path("ninja_cloth_specular.png"))
+        self.cloth_norm = load_texture(texture_path("ninja_cloth_normal.png"))
         self.skin_diff = load_texture(texture_path("ninja_skin_diffuse.png"))
         self.skin_spec = load_texture(texture_path("ninja_skin_specular.png"))
         self.reptile_diff = load_texture(texture_path("reptile_skin_diffuse.png"))
         self.reptile_spec = load_texture(texture_path("reptile_skin_specular.png"))
+        self.reptile_norm = load_texture(texture_path("reptile_skin_normal.png"))
         self.metal_diff = load_texture(texture_path("dark_metal_diffuse.png"))
         self.metal_spec = load_texture(texture_path("dark_metal_specular.png"))
 
@@ -548,8 +571,11 @@ class HarpoonSpear:
             x0, x1, y0, y1 = self.target.hurtbox_bounds()
             if x0 <= self.tip_x <= x1 and y0 <= self.tip_y <= y1 and self.target.state != "KO":
                 if self.target.blocking:
+                    self.target.block_recoil_timer = 0.20
                     sfx_out.append("block")
-                    fx.spawn_burst(self.tip_x, self.tip_y, 0.0, (0.8, 0.9, 1.0), count=12, speed=4.0)
+                    fx.spawn_burst(self.tip_x, self.tip_y, 0.0, (0.8, 0.92, 1.0), count=14, speed=4.5)
+                    fx.spawn_shockwave(self.tip_x, self.tip_y, 0.06, (0.55, 0.85, 1.0), max_scale=0.85, duration=0.18)
+                    fx.spawn_impact_light(self.tip_x, self.tip_y, (0.65, 0.88, 1.0), intensity=2.4)
                     self.state = "RETRACT"
                 else:
                     # IMPALED! "GET OVER HERE!!"
@@ -559,9 +585,13 @@ class HarpoonSpear:
                     self.target.current_move = None
                     self.target.state = "REELING"
                     self.target.state_time = 0.0
+                    self.target.hit_jolt_timer = 0.14
                     sfx_out.append("spear_pull")
                     callout_out.append("GET OVER HERE!")
-                    fx.spawn_burst(self.tip_x, self.tip_y, 0.0, (1.0, 0.65, 0.12), count=22, speed=5.5)
+                    fx.spawn_burst(self.tip_x, self.tip_y, 0.0, (1.0, 0.65, 0.12), count=22, speed=6.2)
+                    fx.spawn_burst(self.tip_x, self.tip_y, 0.0, (0.78, 0.04, 0.06), count=14, speed=5.0, kind="blood")
+                    fx.spawn_shockwave(self.tip_x, self.tip_y, 0.06, (1.0, 0.58, 0.10), max_scale=1.35, duration=0.24)
+                    fx.spawn_impact_light(self.tip_x, self.tip_y, (1.0, 0.55, 0.10), intensity=3.5, duration=0.22)
 
         elif self.state == "REELING":
             stop_x = self.owner.x + self.direction * 1.12
@@ -589,34 +619,93 @@ class HarpoonSpear:
 
 
 class CombatFXSystem:
-    """Manages active projectiles, Scorpion harpoon spears, and 3D particle bursts."""
+    """Manages 3D projectiles, spears, HDR velocity sparks, 3D shockwave rings, swing ribbons, impact lights & decals."""
 
     def __init__(self):
         self.projectiles: list[Projectile] = []
         self.spears: list[HarpoonSpear] = []
         self.particles: list[dict] = []
+        self.shock_rings: list[dict] = []
+        self.impact_lights: list[dict] = []
+        self.decals: list[dict] = []
+        self.trails: dict[int, list[dict]] = {1: [], 2: []}
         self.rng = np.random.default_rng(7)
 
     def clear(self):
         self.projectiles.clear()
         self.spears.clear()
         self.particles.clear()
+        self.shock_rings.clear()
+        self.impact_lights.clear()
+        self.decals.clear()
+        self.trails[1].clear()
+        self.trails[2].clear()
 
-    def spawn_burst(self, x, y, z, color, count=18, speed=5.5, gravity=14.0, size=0.08):
+    def spawn_impact_light(self, x: float, y: float, color: tuple, intensity=3.2, duration=0.18):
+        self.impact_lights.append({
+            "pos": (x, y, 0.52),
+            "color": color,
+            "max_int": intensity,
+            "life": duration,
+            "max_life": duration,
+        })
+
+    def spawn_shockwave(self, x: float, y: float, z: float, color: tuple, max_scale=1.65, duration=0.26, ground=False):
+        self.shock_rings.append({
+            "x": x, "y": y, "z": z,
+            "color": color,
+            "max_scale": max_scale,
+            "life": duration,
+            "max_life": duration,
+            "ground": ground,
+        })
+
+    def spawn_decal(self, x: float, z: float, color: tuple, emissive=(0.0, 0.0, 0.0), radius=0.38, alpha=0.72):
+        if abs(x) > PitArena.STAGE_RIGHT + 1.2:
+            return
+        self.decals.append({
+            "x": x,
+            "z": max(-1.35, min(1.35, z)),
+            "color": color,
+            "emissive": emissive,
+            "rx": radius * float(self.rng.uniform(0.85, 1.35)),
+            "rz": radius * float(self.rng.uniform(0.65, 1.10)),
+            "rot": float(self.rng.uniform(0.0, 6.28)),
+            "alpha": alpha,
+            "life": 18.0,
+        })
+        if len(self.decals) > 36:
+            self.decals.pop(0)
+
+    def record_trail_sample(self, player_id: int, base_pos: glm.vec3, tip_pos: glm.vec3, color: tuple):
+        lst = self.trails.setdefault(player_id, [])
+        lst.append({
+            "b": (float(base_pos.x), float(base_pos.y), float(base_pos.z)),
+            "t": (float(tip_pos.x), float(tip_pos.y), float(tip_pos.z)),
+            "color": color,
+            "life": 0.13,
+            "max_life": 0.13,
+        })
+        if len(lst) > 12:
+            lst.pop(0)
+
+    def spawn_burst(self, x, y, z, color, count=18, speed=5.5, gravity=14.0, size=0.08, kind="spark", dir_bias=0.0):
         for _ in range(count):
             ang = float(self.rng.uniform(0.0, 2.0 * math.pi))
-            elev = float(self.rng.uniform(-0.35, 0.95))
-            spd = float(self.rng.uniform(0.35, 1.0)) * speed
+            elev = float(self.rng.uniform(-0.25, 1.05))
+            spd = float(self.rng.uniform(0.40, 1.08)) * speed
+            life = float(self.rng.uniform(0.22, 0.54))
             self.particles.append({
                 "x": x, "y": y, "z": z,
-                "vx": math.cos(ang) * spd,
-                "vy": elev * spd + 1.8,
+                "vx": math.cos(ang) * spd + dir_bias * float(self.rng.uniform(0.4, 1.1)),
+                "vy": elev * spd + 1.9,
                 "vz": math.sin(ang) * spd * 0.65,
                 "color": color,
-                "life": float(self.rng.uniform(0.22, 0.52)),
-                "max_life": 0.52,
+                "life": life,
+                "max_life": life,
                 "gravity": gravity,
                 "size": size,
+                "kind": kind,
             })
 
     def update(self, dt: float, sfx_out: list[str] | None = None, callout_out: list[str] | None = None):
@@ -625,17 +714,19 @@ class CombatFXSystem:
 
         for p in self.projectiles:
             p.update(dt)
-            if p.alive and self.rng.random() < 0.65:
-                _, outer_col, _ = PROJ_COLORS.get(p.kind, PROJ_COLORS["fire"])
+            if p.alive and self.rng.random() < 0.78:
+                core_c, outer_col, _ = PROJ_COLORS.get(p.kind, PROJ_COLORS["fire"])
+                hdr_col = (outer_col[0] * 1.6, outer_col[1] * 1.6, outer_col[2] * 1.6)
                 self.particles.append({
-                    "x": p.x - p.direction * 0.22,
-                    "y": p.y + float(self.rng.uniform(-0.12, 0.12)),
-                    "z": float(self.rng.uniform(-0.12, 0.12)),
-                    "vx": -p.direction * 1.4,
-                    "vy": float(self.rng.uniform(-0.4, 0.8)),
+                    "x": p.x - p.direction * 0.18,
+                    "y": p.y + float(self.rng.uniform(-0.13, 0.13)),
+                    "z": float(self.rng.uniform(-0.13, 0.13)),
+                    "vx": -p.direction * float(self.rng.uniform(1.2, 2.8)),
+                    "vy": float(self.rng.uniform(-0.5, 0.9)),
                     "vz": float(self.rng.uniform(-0.4, 0.4)),
-                    "color": outer_col,
-                    "life": 0.18, "max_life": 0.18, "gravity": 0.0, "size": 0.075,
+                    "color": hdr_col,
+                    "life": 0.20, "max_life": 0.20, "gravity": 0.0, "size": 0.078,
+                    "kind": "spark",
                 })
         self.projectiles = [p for p in self.projectiles if p.alive]
 
@@ -651,29 +742,86 @@ class CombatFXSystem:
                 pt["x"] += pt["vx"] * dt
                 pt["y"] += pt["vy"] * dt
                 pt["z"] += pt["vz"] * dt
-                if 0.03 > pt["y"] > -0.5:
-                    pt["y"] = 0.03
-                    pt["vy"] *= -0.3
-                    pt["vx"] *= 0.7
+                if 0.025 > pt["y"] > -0.5:
+                    if pt.get("kind") == "blood":
+                        if self.rng.random() < 0.38:
+                            self.spawn_decal(pt["x"], pt["z"], (0.20, 0.008, 0.012), radius=0.22, alpha=0.82)
+                        continue
+                    pt["y"] = 0.025
+                    pt["vy"] *= -0.35
+                    pt["vx"] *= 0.72
                 alive_parts.append(pt)
         self.particles = alive_parts
 
+        self.shock_rings = [r for r in self.shock_rings if (r.update({"life": r["life"] - dt}) or r["life"] > 0.0)]
+        self.impact_lights = [l for l in self.impact_lights if (l.update({"life": l["life"] - dt}) or l["life"] > 0.0)]
+        self.decals = [d for d in self.decals if (d.update({"life": d["life"] - dt}) or d["life"] > 0.0)]
+        for pid in (1, 2):
+            self.trails[pid] = [s for s in self.trails[pid] if (s.update({"life": s["life"] - dt}) or s["life"] > 0.0)]
+
     def active_point_lights(self):
-        return [p.point_light() for p in self.projectiles if p.alive]
+        out = []
+        for l in self.impact_lights:
+            t = max(0.0, l["life"] / max(l["max_life"], 1e-4))
+            out.append({
+                "pos": l["pos"],
+                "color": l["color"],
+                "intensity": l["max_int"] * (t * t),
+                "linear": 0.18,
+                "quadratic": 0.09,
+            })
+        for p in self.projectiles:
+            if p.alive:
+                out.append(p.point_light())
+        return out[:2]
+
+    def draw_decals(self, shader, assets: FighterAssets):
+        """Renders persistent blood splatters, scorch craters, frost rime & acid pools on the bridge."""
+        if not self.decals:
+            return
+        shader.use()
+        shader.set_bool("useTexture", False)
+        shader.set_bool("useSpecularMap", False)
+        shader.set_bool("useNormalMap", False)
+        shader.set_float("wrapLighting", 0.0)
+        shader.set_float("rimStrength", 0.0)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+        GL.glDepthMask(GL.GL_FALSE)
+
+        for d in self.decals:
+            fade = min(1.0, d["life"] / 3.0)
+            shader.set_vec3("baseColor", *d["color"])
+            shader.set_vec3("emissiveColor", *d["emissive"])
+            shader.set_float("specStrength", 0.08)
+            shader.set_float("shininess", 24.0)
+            shader.set_float("alpha", d["alpha"] * fade)
+            m = glm.translate(glm.mat4(1.0), glm.vec3(d["x"], PitArena.GROUND_Y + 0.005, d["z"]))
+            m = glm.rotate(m, d["rot"], glm.vec3(0.0, 1.0, 0.0))
+            m = glm.scale(m, glm.vec3(d["rx"] * 2.0, 1.0, d["rz"] * 2.0))
+            shader.set_mat4("model", m)
+            assets.decal_disc.draw()
+
+        shader.set_vec3("emissiveColor", 0.0, 0.0, 0.0)
+        shader.set_float("alpha", 1.0)
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glDisable(GL.GL_BLEND)
 
     def draw(self, shader, assets: FighterAssets):
         shader.use()
         shader.set_bool("useTexture", False)
         shader.set_bool("useSpecularMap", False)
+        shader.set_bool("useNormalMap", False)
+        shader.set_float("wrapLighting", 0.0)
         shader.set_float("specStrength", 0.0)
         shader.set_float("rimStrength", 0.0)
-        shader.set_vec3("baseColor", 0.05, 0.05, 0.05)
+        shader.set_vec3("baseColor", 0.04, 0.04, 0.04)
 
-        # 1. Draw glowing 3D Elemental Projectiles
+        # 1. Draw HDR Glowing 3D Elemental Projectiles + Spinning Energy Rings
         for p in self.projectiles:
             core_col, outer_col, _ = PROJ_COLORS.get(p.kind, PROJ_COLORS["fire"])
             shader.set_float("alpha", 1.0)
-            shader.set_vec3("emissiveColor", *core_col)
+            shader.set_vec3("emissiveColor", core_col[0] * 1.85, core_col[1] * 1.85, core_col[2] * 1.85)
             m = glm.translate(glm.mat4(1.0), glm.vec3(p.x, p.y, p.z))
             m = glm.scale(m, glm.vec3(0.34, 0.34, 0.34))
             shader.set_mat4("model", m)
@@ -681,16 +829,24 @@ class CombatFXSystem:
 
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-            shader.set_float("alpha", 0.48)
-            shader.set_vec3("emissiveColor", *outer_col)
-            pulse = 1.0 + 0.14 * math.sin(p.age * 24.0)
-            m2 = glm.translate(glm.mat4(1.0), glm.vec3(p.x - p.direction * 0.08, p.y, p.z))
-            m2 = glm.scale(m2, glm.vec3(0.62 * pulse, 0.46 * pulse, 0.46 * pulse))
+            shader.set_float("alpha", 0.52)
+            shader.set_vec3("emissiveColor", outer_col[0] * 1.55, outer_col[1] * 1.55, outer_col[2] * 1.55)
+            pulse = 1.0 + 0.16 * math.sin(p.age * 26.0)
+            m2 = glm.translate(glm.mat4(1.0), glm.vec3(p.x - p.direction * 0.09, p.y, p.z))
+            m2 = glm.scale(m2, glm.vec3(0.68 * pulse, 0.48 * pulse, 0.48 * pulse))
             shader.set_mat4("model", m2)
             assets.sphere.draw()
+
+            # Orbiting elemental vortex ring around projectile
+            mr = glm.translate(glm.mat4(1.0), glm.vec3(p.x, p.y, p.z))
+            mr = glm.rotate(mr, p.age * 14.0, glm.vec3(1.0, 0.4, 0.2))
+            mr = glm.scale(mr, glm.vec3(0.88 * pulse, 1.0, 0.88 * pulse))
+            shader.set_float("alpha", 0.65)
+            shader.set_mat4("model", mr)
+            assets.shock_ring.draw()
             GL.glDisable(GL.GL_BLEND)
 
-        # 2. Draw Scorpion's 3D Harpoon Chain + Glowing Kunai Spearhead!
+        # 2. Draw Scorpion's 3D Harpoon Chain + Blazing Kunai Spearhead
         for sp in self.spears:
             hx, hy = sp.hand_pos()
             dx, dy = sp.tip_x - hx, sp.tip_y - hy
@@ -698,37 +854,105 @@ class CombatFXSystem:
             ang = math.atan2(dy, dx)
             mid_x, mid_y = 0.5 * (hx + sp.tip_x), 0.5 * (hy + sp.tip_y)
 
-            # Taut fiery-gold & iron chain cylinder connecting hand -> spear tip
             shader.set_float("alpha", 1.0)
-            shader.set_vec3("baseColor", 0.55, 0.52, 0.48)
-            shader.set_vec3("emissiveColor", 0.55, 0.34, 0.06)
+            shader.set_vec3("baseColor", 0.58, 0.54, 0.50)
+            shader.set_vec3("emissiveColor", 0.95, 0.52, 0.08)
             mc = glm.translate(glm.mat4(1.0), glm.vec3(mid_x, mid_y, 0.0))
             mc = glm.rotate(mc, ang - math.pi * 0.5, glm.vec3(0.0, 0.0, 1.0))
             mc = glm.scale(mc, glm.vec3(0.055, length, 0.055))
             shader.set_mat4("model", mc)
             assets.cylinder.draw()
 
-            # Sharp gleaming steel Kunai Spearhead at the tip!
-            shader.set_vec3("emissiveColor", 1.0, 0.72, 0.20)
+            shader.set_vec3("emissiveColor", 1.75, 1.15, 0.28)
             mt = glm.translate(glm.mat4(1.0), glm.vec3(sp.tip_x, sp.tip_y, 0.0))
             mt = glm.rotate(mt, -math.pi * 0.5 if sp.direction > 0 else math.pi * 0.5, glm.vec3(0.0, 0.0, 1.0))
-            mt = glm.scale(mt, glm.vec3(0.18, 0.42, 0.18))
+            mt = glm.scale(mt, glm.vec3(0.20, 0.46, 0.20))
             shader.set_mat4("model", mt)
             assets.cone.draw()
 
-        # 3. Draw 3D Sparks / Blood / Frost / Acid / Soul Particles
+        # 3. Draw Velocity-Stretched HDR Sparks & Blood Droplets
         shader.set_float("alpha", 1.0)
-        shader.set_vec3("baseColor", 0.05, 0.05, 0.05)
         for pt in self.particles:
             ratio = max(0.0, pt["life"] / pt["max_life"])
-            s = pt["size"] * (0.4 + 0.6 * ratio)
+            s = pt["size"] * (0.35 + 0.65 * ratio)
             c = pt["color"]
-            shader.set_vec3("emissiveColor", c[0] * ratio, c[1] * ratio, c[2] * ratio)
-            m = glm.translate(glm.mat4(1.0), glm.vec3(pt["x"], pt["y"], pt["z"]))
-            m = glm.scale(m, glm.vec3(s, s, s))
-            shader.set_mat4("model", m)
-            assets.cube.draw()
+            is_blood = pt.get("kind") == "blood"
+            if is_blood:
+                shader.set_vec3("baseColor", c[0], c[1], c[2])
+                shader.set_vec3("emissiveColor", c[0] * 0.35, 0.01, 0.01)
+                m = glm.translate(glm.mat4(1.0), glm.vec3(pt["x"], pt["y"], pt["z"]))
+                m = glm.scale(m, glm.vec3(s * 1.1, s * 1.1, s * 1.1))
+                shader.set_mat4("model", m)
+                assets.sphere.draw()
+            else:
+                shader.set_vec3("baseColor", 0.05, 0.05, 0.05)
+                shader.set_vec3("emissiveColor", c[0] * ratio * 1.75, c[1] * ratio * 1.75, c[2] * ratio * 1.75)
+                spd2d = math.hypot(pt["vx"], pt["vy"])
+                stretch = min(4.2, 1.0 + spd2d * 0.28)
+                ang_v = math.atan2(pt["vy"], pt["vx"])
+                m = glm.translate(glm.mat4(1.0), glm.vec3(pt["x"], pt["y"], pt["z"]))
+                m = glm.rotate(m, ang_v, glm.vec3(0.0, 0.0, 1.0))
+                m = glm.scale(m, glm.vec3(s * stretch, s * 0.48, s * 0.48))
+                shader.set_mat4("model", m)
+                assets.cube.draw()
 
+        # 4. Draw Expanding 3D Impact & Ground-Slam Shockwave Rings + Martial-Arts Swing Ribbons
+        if self.shock_rings or self.trails[1] or self.trails[2]:
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            GL.glDepthMask(GL.GL_FALSE)
+            shader.set_vec3("baseColor", 0.05, 0.05, 0.05)
+
+            for r in self.shock_rings:
+                prog = 1.0 - max(0.0, r["life"] / max(r["max_life"], 1e-4))
+                fade = (1.0 - prog) ** 1.4
+                sc = (0.22 + 0.78 * (prog ** 0.55)) * r["max_scale"] * 2.0
+                c = r["color"]
+                shader.set_vec3("emissiveColor", c[0] * 1.85, c[1] * 1.85, c[2] * 1.85)
+                shader.set_float("alpha", 0.78 * fade)
+                m = glm.translate(glm.mat4(1.0), glm.vec3(r["x"], r["y"], r["z"]))
+                if not r["ground"]:
+                    m = glm.rotate(m, math.radians(90.0), glm.vec3(1.0, 0.0, 0.0))
+                    m = glm.rotate(m, math.radians(18.0), glm.vec3(0.0, 0.0, 1.0))
+                m = glm.scale(m, glm.vec3(sc, 1.0, sc))
+                shader.set_mat4("model", m)
+                assets.shock_ring.draw()
+
+            # Smooth 3D Triangle-Strip Swing Motion Ribbons
+            shader.set_mat4("model", glm.mat4(1.0))
+            for pid in (1, 2):
+                samples = self.trails[pid]
+                n = len(samples)
+                if n < 2:
+                    continue
+                c = samples[-1]["color"]
+                avg_life = samples[-1]["life"] / max(samples[-1]["max_life"], 1e-4)
+                shader.set_vec3("emissiveColor", c[0] * 1.80, c[1] * 1.80, c[2] * 1.80)
+                shader.set_float("alpha", 0.52 * avg_life)
+
+                buf = np.zeros((2 * n, 8), dtype=np.float32)
+                buf[:, 5] = 1.0  # +Z normal
+                for idx_s, smp in enumerate(samples):
+                    t_w = ((idx_s + 1) / n) ** 0.75
+                    bx, by, bz = smp["b"]
+                    tx, ty, tz = smp["t"]
+                    # Taper width smoothly toward the oldest tail
+                    ix = tx + (bx - tx) * (0.55 * t_w)
+                    iy = ty + (by - ty) * (0.55 * t_w)
+                    iz = tz + (bz - tz) * (0.55 * t_w)
+                    buf[2 * idx_s, 0:3] = (ix, iy, iz + 0.03)
+                    buf[2 * idx_s + 1, 0:3] = (tx, ty, tz + 0.03)
+
+                GL.glBindVertexArray(assets.trail_vao)
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER, assets.trail_vbo)
+                GL.glBufferSubData(GL.GL_ARRAY_BUFFER, 0, buf.nbytes, buf)
+                GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 2 * n)
+                GL.glBindVertexArray(0)
+
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDisable(GL.GL_BLEND)
+
+        shader.set_float("alpha", 1.0)
         shader.set_vec3("emissiveColor", 0.0, 0.0, 0.0)
 
 
@@ -790,14 +1014,34 @@ class Fighter:
         self.tk_lift_timer = 0.0            # Ermac telekinetic levitation!
         self.pit_falling = False
 
+        # Impact recoil & hit-stop micro-shudder state
+        self.hit_zone = "mid"
+        self.hit_jolt_timer = 0.0
+        self.hit_jolt_phase = 0.0
+        self.block_recoil_timer = 0.0
+        self.bounced_on_deck = False
+
         self.limb_world_pos = {
             "lead_fist": glm.vec3(self.x, 1.25, 0.0),
             "rear_fist": glm.vec3(self.x, 1.25, 0.0),
+            "lead_elbow": glm.vec3(self.x, 1.25, 0.0),
+            "rear_elbow": glm.vec3(self.x, 1.25, 0.0),
             "lead_foot": glm.vec3(self.x, 0.20, 0.0),
             "rear_foot": glm.vec3(self.x, 0.20, 0.0),
+            "lead_knee": glm.vec3(self.x, 0.50, 0.0),
+            "rear_knee": glm.vec3(self.x, 0.50, 0.0),
             "head": glm.vec3(self.x, 1.65, 0.0),
             "chest": glm.vec3(self.x, 1.15, 0.0),
         }
+
+    def tick_visual_jolts(self, raw_dt: float):
+        """Advances hit-stop impact vibration & block shudder even while sim_dt is frozen."""
+        if self.hit_jolt_timer > 0.0:
+            self.hit_jolt_timer = max(0.0, self.hit_jolt_timer - raw_dt)
+            self.hit_jolt_phase += raw_dt * 62.0
+            self._update_joint_matrices()
+        if self.block_recoil_timer > 0.0:
+            self.block_recoil_timer = max(0.0, self.block_recoil_timer - raw_dt)
 
     @property
     def on_ground(self) -> bool:
@@ -1011,8 +1255,10 @@ class Fighter:
 
         # Trigger Archetype Signature Power on SIGNATURE (`E` key)!
         if self.state == "ATTACK" and self.current_move and self.current_move.name == "SIGNATURE":
-            if self.archetype == "subzero" and fx.rng.random() < 0.65:
-                fx.spawn_burst(self.x, 0.08, 0.0, (0.3, 0.9, 1.0), count=2, speed=2.2, gravity=4.0, size=0.07)
+            if self.archetype == "subzero" and fx.rng.random() < 0.72:
+                fx.spawn_burst(self.x, 0.08, 0.0, (0.35, 0.94, 1.0), count=3, speed=2.6, gravity=4.0, size=0.07)
+                if fx.rng.random() < 0.28:
+                    fx.spawn_decal(self.x, 0.0, (0.35, 0.85, 1.0), emissive=(0.06, 0.26, 0.38), radius=0.30, alpha=0.45)
 
             if (not self.signature_triggered) and self.state_time >= self.current_move.startup:
                 self.signature_triggered = True
@@ -1025,24 +1271,29 @@ class Fighter:
                     sfx_out.append("telekinesis")
                     if abs(opponent.x - self.x) < 5.2 and opponent.state != "KO":
                         if opponent.blocking:
+                            opponent.block_recoil_timer = 0.20
                             sfx_out.append("block")
-                            fx.spawn_burst(opponent.x, 1.1, 0.0, (0.5, 1.0, 0.7), count=12)
+                            fx.spawn_burst(opponent.x, 1.1, 0.0, (0.5, 1.0, 0.7), count=14)
+                            fx.spawn_shockwave(opponent.x, 1.1, 0.06, (0.4, 1.0, 0.65), max_scale=0.95)
                         else:
                             opponent.tk_lift_timer = 0.42
+                            opponent.bounced_on_deck = False
                             opponent.freeze_timer = 0.0
                             opponent.current_move = None
+                            fx.spawn_shockwave(opponent.x, 0.03, 0.0, (0.35, 1.0, 0.55), max_scale=1.35, ground=True)
                             callout_out.append("TELEKINETIC SLAM!")
 
         # Complete Attack / Combo Chain
         if self.state == "ATTACK" and self.current_move is not None:
-            is_slide = (self.current_move.name == "SIGNATURE" and self.archetype in ("subzero", "reptile"))
+            mv = self.current_move
+            is_slide = (mv.name == "SIGNATURE" and self.archetype in ("subzero", "reptile"))
             if self.on_ground and not is_slide:
                 self.vx *= max(0.0, 1.0 - 9.0 * dt)
-            elif is_slide and self.state_time > self.current_move.startup + self.current_move.active:
+            elif is_slide and self.state_time > mv.startup + mv.active:
                 self.vx *= max(0.0, 1.0 - 12.0 * dt)
 
-            if self.state_time >= self.current_move.total_time:
-                if self.combo_queued and self.current_move.name == "PUNCH":
+            if self.state_time >= mv.total_time:
+                if self.combo_queued and mv.name == "PUNCH":
                     self._start_move("COMBO_PUNCH", sfx_out)
                 else:
                     self.current_move = None
@@ -1057,11 +1308,11 @@ class Fighter:
 
         elif self.state == "KNOCKDOWN":
             self.vx *= max(0.0, 1.0 - 5.5 * dt)
-            if self.state_time >= 0.78 and self.on_ground:
+            if self.state_time >= 0.84 and self.on_ground:
                 self.state = "IDLE"
                 self.state_time = 0.0
 
-        # Gravity & Bridge Bounds
+        # Gravity, Ground-Slam Bounce & Bridge Bounds
         if self.pit_falling:
             self.vy -= 25.0 * dt
             self.y += self.vy * dt
@@ -1070,7 +1321,8 @@ class Fighter:
                 self.y = PitArena.PIT_FLOOR_Y + 0.95
                 if abs(self.vy) > 2.0:
                     sfx_out.append("hit_heavy")
-                    fx.spawn_burst(self.x, self.y + 0.3, 0.0, (0.9, 0.08, 0.08), count=32, speed=7.0)
+                    fx.spawn_burst(self.x, self.y + 0.3, 0.0, (0.85, 0.04, 0.06), count=36, speed=7.5, kind="blood")
+                    fx.spawn_shockwave(self.x, self.y + 0.05, 0.0, (0.95, 0.12, 0.12), max_scale=1.8, ground=True)
                 self.vy = 0.0
                 self.vx = 0.0
         else:
@@ -1078,11 +1330,23 @@ class Fighter:
                 self.vy -= 24.5 * dt
                 self.y += self.vy * dt
                 if self.y <= PitArena.GROUND_Y:
+                    impact_vy = self.vy
                     self.y = PitArena.GROUND_Y
-                    self.vy = 0.0
-                    if self.state == "JUMP":
-                        self.state = "IDLE"
-                        self.vx = 0.0
+                    # Heavy knockdown / telekinetic slam bounces once off the stone bridge!
+                    if self.state in ("KNOCKDOWN", "KO") and impact_vy < -6.5 and not self.bounced_on_deck:
+                        self.bounced_on_deck = True
+                        self.vy = abs(impact_vy) * 0.34
+                        self.hit_jolt_timer = 0.10
+                        sfx_out.append("hit_light")
+                        fx.spawn_shockwave(self.x, 0.018, 0.0, (0.72, 0.68, 0.62), max_scale=1.45, duration=0.28, ground=True)
+                        fx.spawn_burst(self.x, 0.06, 0.0, (0.65, 0.62, 0.58), count=14, speed=3.8, gravity=9.0, size=0.065)
+                    else:
+                        self.vy = 0.0
+                        if impact_vy < -7.5:
+                            fx.spawn_shockwave(self.x, 0.015, 0.0, (0.55, 0.56, 0.64), max_scale=0.85, duration=0.20, ground=True)
+                        if self.state == "JUMP":
+                            self.state = "IDLE"
+                            self.vx = 0.0
 
             self.x += self.vx * dt
             self.x = max(PitArena.STAGE_LEFT, min(PitArena.STAGE_RIGHT, self.x))
@@ -1093,188 +1357,327 @@ class Fighter:
 
         self._update_joint_matrices()
 
+        # Record 3D limb swing motion-trail ribbon during active attack arcs!
+        if self.state == "ATTACK" and self.current_move is not None:
+            mv = self.current_move
+            if mv.limb != "none" and not (mv.name == "SIGNATURE" and self.archetype in ("scorpion", "ermac")):
+                if mv.startup * 0.45 <= self.state_time <= mv.startup + mv.active + 0.04:
+                    limb_pairs = {
+                        "lead_fist": ("lead_elbow", "lead_fist"),
+                        "rear_fist": ("rear_elbow", "rear_fist"),
+                        "lead_foot": ("lead_knee", "lead_foot"),
+                        "rear_foot": ("rear_knee", "rear_foot"),
+                    }
+                    b_key, t_key = limb_pairs.get(mv.limb, ("rear_elbow", "rear_fist"))
+                    fx.record_trail_sample(
+                        self.player_id,
+                        self.limb_world_pos[b_key],
+                        self.limb_world_pos[t_key],
+                        self.rim_color,
+                    )
+
     # ------------------------------------------------------------------
-    # Keyframe Martial-Arts Pose Solver
+    # 3-Phase Kinetic Martial-Arts Pose Solver (Anticipation -> Snap -> Follow-Through)
     # ------------------------------------------------------------------
+    @staticmethod
+    def _strike_curve(st: float, mv: MoveSpec) -> tuple[float, float]:
+        """Returns (ext, windup) for snappy martial-arts chambering, overshoot & weighted recovery."""
+        if st < mv.startup:
+            u = st / max(mv.startup, 0.001)
+            if u < 0.38:
+                # Anticipation coil / chambering!
+                w = math.sin((u / 0.38) * math.pi * 0.5)
+                return -0.20 * w, w
+            # Explosive snap acceleration into impact with slight overshoot!
+            s = (u - 0.38) / 0.62
+            snap = 1.0 - (1.0 - s) ** 2.8
+            return -0.20 * (1.0 - snap) + 1.07 * snap, 1.0 - snap
+        if st <= mv.startup + mv.active:
+            a = (st - mv.startup) / max(mv.active, 0.001)
+            return 1.07 - 0.07 * a, 0.0
+        rec_t = min(1.0, (st - mv.startup - mv.active) / max(mv.recovery, 0.001))
+        # Fast initial recoil, smooth damped return to fighting guard
+        settle = (1.0 - rec_t) ** 1.75
+        return settle, 0.0
+
     def _compute_pose(self) -> dict:
         t = self.anim_clock
         st = self.state_time
 
         pose = {
-            "pelvis_y": 0.90, "pelvis_lean": 4.0, "body_yaw": 22.0,
-            "torso_pitch": 6.0, "torso_yaw": -10.0,
+            "pelvis_y": 0.90, "pelvis_lean": 5.0, "body_yaw": 24.0,
+            "torso_pitch": 7.0, "torso_yaw": -12.0,
             "head_pitch": -4.0, "head_yaw": -14.0,
-            "l_sh_pitch": 42.0, "l_sh_roll": 14.0, "l_elb": 78.0,
-            "r_sh_pitch": 24.0, "r_sh_roll": -16.0, "r_elb": 98.0,
-            "l_hip": 16.0, "l_knee": -20.0,
-            "r_hip": -18.0, "r_knee": -16.0,
+            "l_sh_pitch": 44.0, "l_sh_roll": 14.0, "l_elb": 82.0,
+            "r_sh_pitch": 26.0, "r_sh_roll": -16.0, "r_elb": 102.0,
+            "l_hip": 18.0, "l_knee": -22.0,
+            "r_hip": -20.0, "r_knee": -18.0,
         }
 
         if self.tk_lift_timer > 0.0:
-            # Flailing in mid-air during Ermac's Telekinetic Lift!
             w = math.sin(t * 22.0)
             pose.update({
-                "torso_pitch": -20.0, "l_sh_pitch": 125.0 + 20 * w, "r_sh_pitch": 125.0 - 20 * w,
-                "l_hip": 25.0 * w, "r_hip": -25.0 * w,
+                "torso_pitch": -24.0, "head_pitch": -22.0,
+                "l_sh_pitch": 130.0 + 22 * w, "r_sh_pitch": 130.0 - 22 * w,
+                "l_hip": 28.0 * w, "r_hip": -28.0 * w, "l_knee": -42.0, "r_knee": -38.0,
             })
             return pose
 
         if self.state == "REELING":
-            # Impaled & pulled forward by Scorpion's Spear!
-            pose.update({"torso_pitch": 28.0, "l_sh_pitch": -20.0, "r_sh_pitch": -20.0})
+            yank = math.sin(t * 18.0) * 6.0
+            pose.update({
+                "pelvis_y": 0.86, "torso_pitch": 34.0 + yank, "head_pitch": -18.0,
+                "l_sh_pitch": -28.0, "r_sh_pitch": -24.0, "l_elb": 38.0, "r_elb": 42.0,
+                "l_hip": -14.0, "r_hip": 12.0,
+            })
             return pose
 
         if self.state == "IDLE":
-            bob = math.sin(t * 4.5)
-            pose["pelvis_y"] += 0.025 * bob
-            pose["l_sh_pitch"] += 5.0 * bob
-            pose["r_sh_pitch"] -= 4.0 * bob
+            # Authentic rhythmic martial-arts footwork bounce + weight transfer + weaving guard
+            bob = math.sin(t * 5.2)
+            sway = math.cos(t * 2.6)
+            pose["pelvis_y"] += 0.030 * bob
+            pose["pelvis_lean"] += 2.5 * sway
+            pose["torso_yaw"] += 4.0 * sway
+            pose["l_hip"] += 4.5 * sway
+            pose["r_hip"] -= 4.5 * sway
+            pose["l_knee"] -= 5.0 * max(0.0, -bob)
+            pose["r_knee"] -= 5.0 * max(0.0, -bob)
+            pose["l_sh_pitch"] += 6.5 * bob
+            pose["r_sh_pitch"] -= 5.0 * bob
+            pose["l_elb"] += 5.0 * sway
 
         elif self.state in ("WALK_FWD", "WALK_BACK"):
             d = 1.0 if self.state == "WALK_FWD" else -1.0
-            cyc = math.sin(t * 10.5 * d)
-            pose["pelvis_y"] = 0.88 + 0.03 * abs(cyc)
-            pose["l_hip"] = 28.0 * cyc
-            pose["r_hip"] = -28.0 * cyc
-            pose["l_knee"] = -22.0 - 18.0 * max(0.0, -cyc)
-            pose["r_knee"] = -22.0 - 18.0 * max(0.0, cyc)
-            pose["l_sh_pitch"] = 38.0 - 16.0 * cyc
-            pose["r_sh_pitch"] = 28.0 + 16.0 * cyc
+            cyc = math.sin(t * 11.0 * d)
+            pose["pelvis_y"] = 0.87 + 0.035 * abs(cyc)
+            pose["pelvis_lean"] = 8.0 * d
+            pose["torso_pitch"] = 11.0 * d
+            pose["torso_yaw"] = -12.0 - 10.0 * cyc
+            pose["l_hip"] = 32.0 * cyc
+            pose["r_hip"] = -32.0 * cyc
+            pose["l_knee"] = -20.0 - 24.0 * max(0.0, -cyc)
+            pose["r_knee"] = -20.0 - 24.0 * max(0.0, cyc)
+            pose["l_sh_pitch"] = 42.0 - 18.0 * cyc
+            pose["r_sh_pitch"] = 30.0 + 18.0 * cyc
 
         elif self.state == "CROUCH":
             pose.update({
-                "pelvis_y": 0.56, "torso_pitch": 18.0,
-                "l_hip": 58.0, "l_knee": -92.0, "r_hip": 42.0, "r_knee": -88.0,
-                "l_sh_pitch": 48.0, "l_elb": 92.0,
+                "pelvis_y": 0.54, "torso_pitch": 20.0, "body_yaw": 18.0,
+                "l_hip": 62.0, "l_knee": -96.0, "r_hip": 45.0, "r_knee": -92.0,
+                "l_sh_pitch": 52.0, "l_elb": 96.0, "r_sh_pitch": 38.0, "r_elb": 106.0,
             })
 
         elif self.state == "BLOCK":
+            rec = self.block_recoil_timer / 0.20 if self.block_recoil_timer > 0.0 else 0.0
             if self.crouching:
-                pose.update({"pelvis_y": 0.56, "l_hip": 56.0, "l_knee": -90.0, "r_hip": 40.0, "r_knee": -86.0})
+                pose.update({"pelvis_y": 0.54 - 0.04 * rec, "l_hip": 58.0, "l_knee": -92.0, "r_hip": 42.0, "r_knee": -88.0})
+            else:
+                pose["pelvis_y"] = 0.86 - 0.05 * rec
+                pose["l_knee"] = -28.0 - 12.0 * rec
+                pose["r_knee"] = -24.0 - 10.0 * rec
             pose.update({
-                "body_yaw": 12.0, "torso_pitch": 10.0,
-                "l_sh_pitch": 72.0, "l_sh_roll": -18.0, "l_elb": 105.0,
-                "r_sh_pitch": 68.0, "r_sh_roll": 18.0, "r_elb": 105.0,
+                "body_yaw": 10.0, "torso_pitch": 10.0 - 18.0 * rec, "head_pitch": 8.0 - 12.0 * rec,
+                "l_sh_pitch": 76.0 + 10.0 * rec, "l_sh_roll": -22.0, "l_elb": 108.0 + 10.0 * rec,
+                "r_sh_pitch": 72.0 + 10.0 * rec, "r_sh_roll": 22.0, "r_elb": 108.0 + 10.0 * rec,
             })
 
         elif self.state == "JUMP":
+            air_tilt = max(-14.0, min(18.0, -self.vy * 1.4))
             pose.update({
-                "pelvis_y": 0.92, "torso_pitch": 14.0,
-                "l_hip": 48.0, "l_knee": -68.0, "r_hip": 22.0, "r_knee": -52.0,
-                "l_sh_pitch": 58.0, "r_sh_pitch": 36.0,
+                "pelvis_y": 0.92, "torso_pitch": 14.0 + air_tilt * 0.5,
+                "l_hip": 54.0, "l_knee": -76.0, "r_hip": 28.0, "r_knee": -58.0,
+                "l_sh_pitch": 64.0, "r_sh_pitch": 42.0, "l_elb": 88.0, "r_elb": 95.0,
             })
 
         elif self.state == "ATTACK" and self.current_move is not None:
             mv = self.current_move
-            if st < mv.startup:
-                ext = 0.5 - 0.5 * math.cos(math.pi * (st / max(mv.startup, 0.001)))
-            elif st <= mv.startup + mv.active:
-                ext = 1.0
-            else:
-                rec_t = (st - mv.startup - mv.active) / max(mv.recovery, 0.001)
-                ext = max(0.0, 0.5 + 0.5 * math.cos(math.pi * min(rec_t, 1.0)))
+            ext, wind = self._strike_curve(st, mv)
+            ext_pos = max(0.0, ext)
 
             if mv.name == "PUNCH":
-                pose["torso_yaw"] = -10.0 - 22.0 * ext
-                pose["l_sh_pitch"] = 42.0 + 48.0 * ext
-                pose["l_sh_roll"] = 14.0 * (1.0 - ext)
-                pose["l_elb"] = 78.0 * (1.0 - 0.92 * ext)
+                # Snappy Martial-Arts Lead Jab (l_ arm whips forward into +X!)
+                pose["pelvis_y"] = 0.88 - 0.03 * ext_pos
+                pose["pelvis_lean"] = 5.0 + 8.0 * ext
+                pose["body_yaw"] = 24.0 - 30.0 * ext
+                pose["torso_yaw"] = -12.0 + 26.0 * ext
+                pose["torso_pitch"] = 7.0 + 8.0 * ext_pos
+                pose["l_sh_pitch"] = 44.0 + 48.0 * ext
+                pose["l_sh_roll"] = 14.0 * (1.0 - ext_pos)
+                pose["l_elb"] = 82.0 * (1.0 - 0.91 * ext_pos) + 18.0 * wind
+                pose["r_sh_pitch"] = 26.0 - 16.0 * ext_pos
+                pose["r_elb"] = 112.0
+                pose["l_hip"] = 18.0 + 12.0 * ext_pos
+                pose["l_knee"] = -22.0 - 12.0 * ext_pos
+
             elif mv.name == "COMBO_PUNCH":
-                pose["body_yaw"] = 22.0 - 38.0 * ext
-                pose["torso_yaw"] = -10.0 + 36.0 * ext
-                pose["r_sh_pitch"] = 24.0 + 68.0 * ext
-                pose["r_sh_roll"] = -16.0 * (1.0 - ext)
-                pose["r_elb"] = 98.0 * (1.0 - 0.94 * ext)
+                # Full Hip-Torque Rear Cross Power Punch (chest opens heroically toward camera!)
+                pose["pelvis_y"] = 0.86 - 0.04 * ext_pos
+                pose["pelvis_lean"] = 5.0 + 14.0 * ext
+                pose["body_yaw"] = 24.0 + 36.0 * ext
+                pose["torso_yaw"] = -12.0 - 24.0 * ext
+                pose["torso_pitch"] = 7.0 + 14.0 * ext_pos
+                pose["r_sh_pitch"] = 26.0 + 68.0 * ext
+                pose["r_sh_roll"] = -16.0 * (1.0 - ext_pos)
+                pose["r_elb"] = 102.0 * (1.0 - 0.92 * ext_pos) + 16.0 * wind
+                pose["l_sh_pitch"] = 44.0 - 34.0 * ext_pos
+                pose["l_elb"] = 108.0
+                pose["l_hip"] = 28.0 * ext_pos + 14.0
+                pose["l_knee"] = -34.0
+                pose["r_hip"] = -20.0 - 16.0 * ext_pos
+
             elif mv.name == "KICK":
-                pose["pelvis_lean"] = -22.0 * ext
-                pose["torso_pitch"] = -12.0 * ext
-                pose["body_yaw"] = 22.0 - 35.0 * ext
-                pose["r_hip"] = -18.0 + 114.0 * ext
-                pose["r_knee"] = -16.0 * (1.0 - 0.90 * ext)
+                # Chambered High Roundhouse / Side Kick with open chest toward camera!
+                pose["pelvis_y"] = 0.90 + 0.04 * ext_pos
+                pose["pelvis_lean"] = -28.0 * ext_pos + 8.0 * wind
+                pose["torso_pitch"] = -18.0 * ext_pos
+                pose["body_yaw"] = 24.0 + 32.0 * ext
+                pose["r_hip"] = -20.0 + 75.0 * wind + 122.0 * ext_pos
+                pose["r_knee"] = -95.0 * wind - 16.0 * (1.0 - 0.92 * ext_pos)
+                pose["l_hip"] = 10.0 - 12.0 * ext_pos
+                pose["l_knee"] = -18.0
+                pose["l_sh_pitch"] = 58.0; pose["l_elb"] = 96.0
+                pose["r_sh_pitch"] = 18.0 - 28.0 * ext_pos; pose["r_elb"] = 78.0
+
             elif mv.name == "UPPERCUT":
-                pose["pelvis_y"] = 0.72 + 0.28 * ext
-                pose["torso_pitch"] = 22.0 - 34.0 * ext
-                pose["body_yaw"] = 22.0 - 40.0 * ext
-                pose["r_sh_pitch"] = -15.0 + 162.0 * ext
-                pose["r_elb"] = 95.0 - 65.0 * ext
+                # Deep Crouch Coil -> Explosive Skyward Dragon Uppercut (chest & glowing eyes face camera!)
+                pose["pelvis_y"] = 0.78 - 0.18 * wind + 0.25 * ext_pos
+                pose["pelvis_lean"] = 14.0 * wind - 10.0 * ext_pos
+                pose["torso_pitch"] = 28.0 * wind - 26.0 * ext_pos
+                pose["body_yaw"] = 24.0 + 38.0 * ext
+                pose["torso_yaw"] = -12.0 - 22.0 * ext
+                pose["r_sh_pitch"] = -22.0 * (1.0 + wind) + 178.0 * ext_pos
+                pose["r_elb"] = 108.0 * (1.0 - 0.72 * ext_pos)
+                pose["l_sh_pitch"] = 36.0 - 38.0 * ext_pos; pose["l_elb"] = 98.0
+                pose["l_knee"] = -22.0 - 42.0 * wind + 14.0 * ext_pos
+                pose["r_knee"] = -18.0 - 38.0 * wind + 10.0 * ext_pos
+
             elif mv.name == "SWEEP":
-                pose["pelvis_y"] = 0.50
-                pose["torso_pitch"] = 24.0 * ext
-                pose["body_yaw"] = 22.0 - 45.0 * ext
-                pose["l_hip"] = 62.0; pose["l_knee"] = -98.0
-                pose["r_hip"] = -10.0 + 96.0 * ext; pose["r_knee"] = -5.0
+                pose["pelvis_y"] = 0.46
+                pose["torso_pitch"] = 28.0 * ext_pos
+                pose["body_yaw"] = 24.0 + 36.0 * ext
+                pose["l_hip"] = 66.0; pose["l_knee"] = -102.0
+                pose["r_hip"] = -14.0 + 104.0 * ext; pose["r_knee"] = -6.0
+                pose["l_sh_pitch"] = -28.0 * ext_pos; pose["r_sh_pitch"] = 48.0
+
             elif mv.name == "SPECIAL":
-                pose["body_yaw"] = 8.0 * (1.0 - ext)
-                pose["torso_pitch"] = 14.0 * ext
-                pose["l_sh_pitch"] = 42.0 + 48.0 * ext
-                pose["r_sh_pitch"] = 24.0 + 66.0 * ext
-                pose["l_elb"] = 78.0 * (1.0 - 0.85 * ext)
-                pose["r_elb"] = 98.0 * (1.0 - 0.88 * ext)
+                pose["pelvis_y"] = 0.85
+                pose["body_yaw"] = 24.0 * (1.0 - ext_pos)
+                pose["torso_pitch"] = -14.0 * wind + 18.0 * ext_pos
+                pose["l_sh_pitch"] = 44.0 - 30.0 * wind + 48.0 * ext_pos
+                pose["r_sh_pitch"] = 26.0 - 25.0 * wind + 66.0 * ext_pos
+                pose["l_elb"] = 92.0 * (1.0 - 0.84 * ext_pos)
+                pose["r_elb"] = 104.0 * (1.0 - 0.86 * ext_pos)
+                pose["l_hip"] = 26.0; pose["l_knee"] = -32.0
+
             elif mv.name == "SIGNATURE":
                 if self.archetype == "subzero":
-                    # Classic Mortal Kombat low Glacial Slide pose!
                     pose["pelvis_y"] = 0.34
-                    pose["pelvis_lean"] = -42.0 * ext
-                    pose["l_hip"] = 82.0 * ext; pose["l_knee"] = -8.0
-                    pose["r_hip"] = 45.0; pose["r_knee"] = -95.0
+                    pose["pelvis_lean"] = -44.0 * ext_pos
+                    pose["l_hip"] = 84.0 * ext_pos; pose["l_knee"] = -6.0
+                    pose["r_hip"] = 46.0; pose["r_knee"] = -98.0
+                    pose["l_sh_pitch"] = -20.0; pose["r_sh_pitch"] = 58.0
                 elif self.archetype == "scorpion":
-                    # Iconic outstretched Harpoon Spear throw & yank stance!
-                    pose["body_yaw"] = -12.0 * ext
-                    pose["r_sh_pitch"] = 92.0 * ext
-                    pose["r_elb"] = 12.0
-                    pose["l_sh_pitch"] = 25.0 - 35.0 * ext
+                    pose["pelvis_y"] = 0.85
+                    pose["body_yaw"] = -16.0 * ext
+                    pose["torso_yaw"] = 22.0 * ext
+                    pose["r_sh_pitch"] = -20.0 * wind + 94.0 * ext_pos
+                    pose["r_elb"] = 10.0 + 65.0 * wind
+                    pose["l_sh_pitch"] = 28.0 - 42.0 * ext_pos
                 elif self.archetype == "ermac":
-                    # Mystic rising two-hand Telekinetic Lift!
-                    pose["r_sh_pitch"] = 132.0 * ext; pose["r_elb"] = 28.0
-                    pose["l_sh_pitch"] = 128.0 * ext; pose["l_elb"] = 28.0
+                    pose["pelvis_y"] = 0.94 + 0.04 * ext_pos
+                    pose["torso_pitch"] = -12.0 * ext_pos
+                    pose["r_sh_pitch"] = 136.0 * ext_pos; pose["r_elb"] = 24.0
+                    pose["l_sh_pitch"] = 132.0 * ext_pos; pose["l_elb"] = 24.0
                 else:
-                    # Reptile lunging Stealth Strike!
-                    pose["pelvis_y"] = 0.68
-                    pose["torso_pitch"] = 24.0 * ext
-                    pose["l_hip"] = 72.0 * ext; pose["l_knee"] = -12.0
+                    pose["pelvis_y"] = 0.64
+                    pose["torso_pitch"] = 28.0 * ext_pos
+                    pose["l_hip"] = 76.0 * ext_pos; pose["l_knee"] = -10.0
+
             elif mv.name == "XRAY":
-                pose["pelvis_y"] = 0.86
-                pose["torso_pitch"] = 18.0 * ext
-                pose["body_yaw"] = 22.0 - 44.0 * ext
-                pose["r_sh_pitch"] = 20.0 + 82.0 * ext
-                pose["r_elb"] = 95.0 * (1.0 - 0.90 * ext)
-                pose["l_sh_pitch"] = 30.0 - 45.0 * ext
+                # Crushing Bone-Breaker Lunging Haymaker (chest open toward camera!)
+                pose["pelvis_y"] = 0.83 - 0.05 * wind
+                pose["pelvis_lean"] = -12.0 * wind + 18.0 * ext_pos
+                pose["torso_pitch"] = -16.0 * wind + 22.0 * ext_pos
+                pose["body_yaw"] = 24.0 - 16.0 * wind + 40.0 * ext_pos
+                pose["torso_yaw"] = -12.0 - 24.0 * ext_pos
+                pose["r_sh_pitch"] = -28.0 * wind + 98.0 * ext_pos
+                pose["r_elb"] = 102.0 * (1.0 - 0.88 * ext_pos)
+                pose["l_sh_pitch"] = 34.0 - 48.0 * ext_pos
+                pose["l_hip"] = 34.0 * ext_pos + 16.0; pose["l_knee"] = -38.0
 
         elif self.state == "HIT_STUN":
             dur = getattr(self, "_stun_duration", 0.3)
             if dur > 0.7:
-                # Staggered dizzy wobble after Scorpion's "GET OVER HERE!" pull!
                 wob = math.sin(t * 9.0)
-                pose["torso_pitch"] = 16.0 + 10.0 * wob
-                pose["head_pitch"] = 18.0
+                pose["torso_pitch"] = 18.0 + 11.0 * wob
+                pose["head_pitch"] = 20.0
+                pose["l_sh_pitch"] = 10.0 + 12.0 * wob
+                pose["r_sh_pitch"] = 10.0 - 12.0 * wob
             else:
-                recoil = max(0.0, 1.0 - st / max(dur, 0.1))
-                pose["torso_pitch"] = -26.0 * recoil
-                pose["head_pitch"] = -22.0 * recoil
+                recoil = max(0.0, 1.0 - st / max(dur, 0.1)) ** 0.75
+                if self.hit_zone == "high":
+                    # Violent head-snap & upper-spine whiplash!
+                    pose["pelvis_lean"] = -12.0 * recoil
+                    pose["torso_pitch"] = -32.0 * recoil
+                    pose["torso_yaw"] = 22.0 * recoil
+                    pose["head_pitch"] = -38.0 * recoil
+                    pose["l_sh_pitch"] = 68.0 * recoil + 18.0
+                    pose["r_sh_pitch"] = 58.0 * recoil + 14.0
+                    pose["l_elb"] = 48.0; pose["r_elb"] = 52.0
+                elif self.hit_zone == "low":
+                    # Buckled knees from low sweep / shin kick
+                    pose["pelvis_y"] = 0.90 - 0.14 * recoil
+                    pose["pelvis_lean"] = 18.0 * recoil
+                    pose["torso_pitch"] = 24.0 * recoil
+                    pose["l_knee"] = -22.0 - 38.0 * recoil
+                    pose["r_knee"] = -18.0 - 32.0 * recoil
+                else:
+                    # Gut-punch fold! Doubles over clutching midsection
+                    pose["pelvis_y"] = 0.90 - 0.10 * recoil
+                    pose["torso_pitch"] = 34.0 * recoil
+                    pose["head_pitch"] = 22.0 * recoil
+                    pose["l_sh_pitch"] = 34.0 - 14.0 * recoil
+                    pose["r_sh_pitch"] = 26.0 - 10.0 * recoil
+                    pose["l_elb"] = 112.0; pose["r_elb"] = 114.0
+                    pose["l_knee"] = -22.0 - 18.0 * recoil
 
         elif self.state == "DIZZY":
             wob = math.sin(t * 5.0)
             pose.update({
-                "pelvis_y": 0.85, "torso_pitch": 14.0 + 10.0 * wob,
-                "body_yaw": 20.0 + 18.0 * math.cos(t * 4.0), "head_pitch": 18.0,
-                "l_sh_pitch": 12.0 + 14.0 * wob, "r_sh_pitch": 12.0 - 14.0 * wob,
+                "pelvis_y": 0.84, "torso_pitch": 16.0 + 11.0 * wob,
+                "body_yaw": 20.0 + 20.0 * math.cos(t * 4.0), "head_pitch": 20.0,
+                "l_sh_pitch": 10.0 + 16.0 * wob, "r_sh_pitch": 10.0 - 16.0 * wob,
             })
 
         elif self.state in ("KNOCKDOWN", "KO"):
-            fall = min(1.0, st / 0.24)
-            pose.update({
-                "pelvis_y": 0.90 * (1.0 - fall) + 0.18 * fall,
-                "pelvis_lean": -86.0 * fall,
-                "l_sh_pitch": -25.0 * fall, "r_sh_pitch": -15.0 * fall,
-                "l_hip": 12.0 * (1.0 - fall), "r_hip": -8.0 * (1.0 - fall),
-                "l_knee": -12.0, "r_knee": -10.0,
-            })
+            if not self.on_ground:
+                # Airborne launch arc: arched back & flailing limbs!
+                pose.update({
+                    "pelvis_y": 0.72,
+                    "pelvis_lean": -58.0,
+                    "torso_pitch": -24.0,
+                    "head_pitch": -22.0,
+                    "l_sh_pitch": 95.0, "r_sh_pitch": 78.0,
+                    "l_elb": 38.0, "r_elb": 44.0,
+                    "l_hip": 32.0, "r_hip": -14.0,
+                    "l_knee": -45.0, "r_knee": -28.0,
+                })
+            else:
+                fall = min(1.0, st / 0.22)
+                pose.update({
+                    "pelvis_y": 0.90 * (1.0 - fall) + 0.18 * fall,
+                    "pelvis_lean": -86.0 * fall,
+                    "l_sh_pitch": -25.0 * fall, "r_sh_pitch": -15.0 * fall,
+                    "l_hip": 12.0 * (1.0 - fall), "r_hip": -8.0 * (1.0 - fall),
+                    "l_knee": -12.0, "r_knee": -10.0,
+                })
 
         elif self.state == "VICTORY":
             pose.update({
-                "body_yaw": 68.0, "torso_pitch": -8.0,
-                "r_sh_pitch": 158.0, "r_elb": 18.0,
-                "l_sh_pitch": 28.0, "l_elb": 85.0,
+                "body_yaw": 68.0, "torso_pitch": -10.0,
+                "r_sh_pitch": 162.0, "r_elb": 16.0,
+                "l_sh_pitch": 28.0, "l_elb": 88.0,
             })
 
         return pose
@@ -1285,7 +1688,12 @@ class Fighter:
         base_yaw = 0.0 if self.facing > 0 else 180.0
         yaw_rad = math.radians(base_yaw - self.facing * p["body_yaw"])
 
-        m_root = glm.translate(glm.mat4(1.0), glm.vec3(self.x, self.y + p["pelvis_y"], self.z))
+        # Hit-stop micro-shudder gives heavy impacts bone-rattling physical crunch!
+        jolt_x = 0.0
+        if self.hit_jolt_timer > 0.0:
+            jolt_x = math.sin(self.hit_jolt_phase) * 0.048 * min(1.0, self.hit_jolt_timer * 10.0)
+
+        m_root = glm.translate(glm.mat4(1.0), glm.vec3(self.x + jolt_x, self.y + p["pelvis_y"], self.z))
         m_root = glm.rotate(m_root, yaw_rad, glm.vec3(0.0, 1.0, 0.0))
         m_pelvis = glm.rotate(m_root, math.radians(p["pelvis_lean"]), glm.vec3(0.0, 0.0, 1.0))
 
@@ -1336,12 +1744,16 @@ class Fighter:
         origin = glm.vec4(0.0, 0.0, 0.0, 1.0)
         self.limb_world_pos["lead_fist"] = glm.vec3(l_fi * origin)
         self.limb_world_pos["rear_fist"] = glm.vec3(r_fi * origin)
+        self.limb_world_pos["lead_elbow"] = glm.vec3(l_fa * origin)
+        self.limb_world_pos["rear_elbow"] = glm.vec3(r_fa * origin)
         self.limb_world_pos["lead_foot"] = glm.vec3(l_bt * origin)
         self.limb_world_pos["rear_foot"] = glm.vec3(r_bt * origin)
+        self.limb_world_pos["lead_knee"] = glm.vec3(l_shn * origin)
+        self.limb_world_pos["rear_knee"] = glm.vec3(r_shn * origin)
         self.limb_world_pos["head"] = glm.vec3(m_head * glm.vec4(0.0, 0.12, 0.0, 1.0))
         self.limb_world_pos["chest"] = glm.vec3(m_torso * glm.vec4(0.0, 0.26, 0.0, 1.0))
 
-    def draw(self, shader, assets: FighterAssets, xray_active: bool = False):
+    def draw(self, shader, assets: FighterAssets, xray_active: bool = False, reflection_pass: bool = False):
         shader.use()
         J = self._joints
         pose = getattr(self, "_last_pose", None) or self._compute_pose()
@@ -1351,30 +1763,36 @@ class Fighter:
         is_ermac = self.archetype == "ermac"
 
         mat_textures = {
-            "armor": (assets.armor_diff, assets.armor_spec, 0.0),
-            "cloth": (assets.cloth_diff, assets.cloth_spec, 0.0),
+            "armor": (assets.armor_diff, assets.armor_spec, 0 if reflection_pass else assets.armor_norm, 1.15, 0.0),
+            "cloth": (assets.cloth_diff, assets.cloth_spec, 0 if reflection_pass else assets.cloth_norm, 0.85, 0.0),
             "skin": (
-                (assets.reptile_diff, assets.reptile_spec, 0.16)
+                (assets.reptile_diff, assets.reptile_spec, 0 if reflection_pass else assets.reptile_norm, 1.35, 0.16)
                 if is_reptile
-                else (assets.skin_diff, assets.skin_spec, 0.36)
+                else (assets.skin_diff, assets.skin_spec, 0, 0.0, 0.36)
             ),
-            "metal": (assets.metal_diff, assets.metal_spec, 0.0),
-            "flat": (0, 0, 0.0),
+            "metal": (assets.metal_diff, assets.metal_spec, 0, 0.0, 0.0),
+            "flat": (0, 0, 0, 0.0, 0.0),
         }
         gl_state = {"mat": None, "color": None, "spec": None, "shiny": None, "em": None, "alpha": None}
 
         def set_draw_state(mat_name, color, spec, shiny, em, alpha):
             if gl_state["mat"] != mat_name:
                 gl_state["mat"] = mat_name
-                d_tex, s_tex, wrap = mat_textures[mat_name]
+                d_tex, s_tex, n_tex, n_str, wrap = mat_textures[mat_name]
                 has_tex = d_tex != 0
+                has_norm = n_tex != 0
                 if has_tex:
                     GL.glActiveTexture(GL.GL_TEXTURE0)
                     GL.glBindTexture(GL.GL_TEXTURE_2D, d_tex)
                     GL.glActiveTexture(GL.GL_TEXTURE1)
                     GL.glBindTexture(GL.GL_TEXTURE_2D, s_tex)
+                if has_norm:
+                    GL.glActiveTexture(GL.GL_TEXTURE2)
+                    GL.glBindTexture(GL.GL_TEXTURE_2D, n_tex)
                 shader.set_bool("useTexture", has_tex)
                 shader.set_bool("useSpecularMap", has_tex)
+                shader.set_bool("useNormalMap", has_norm)
+                shader.set_float("normalStrength", n_str if has_norm else 0.0)
                 shader.set_float("wrapLighting", wrap)
             if gl_state["color"] != color:
                 gl_state["color"] = color
@@ -1431,41 +1849,42 @@ class Fighter:
             shader.set_mat4("model", J[batch["joint"]])
             batch["mesh"].draw()
 
-        # 2. Secondary-motion cloth (2-segment loincloths, flowing headband ribbons, Ermac soul core)
-        t = self.anim_clock
-        armor = self.armor_color
-        gold_trim = (0.92, 0.72, 0.22) if (is_scorpion or is_ermac) else (0.70, 0.82, 0.94)
-        move_drag = max(-18.0, min(18.0, -self.facing * self.vx * 3.2))
-        cloth_wave = 6.5 * math.sin(t * 5.8)
+        # 2. Secondary-motion cloth (skipped in reflection_pass for extra GPU speed)
+        if not reflection_pass:
+            t = self.anim_clock
+            armor = self.armor_color
+            gold_trim = (0.92, 0.72, 0.22) if (is_scorpion or is_ermac) else (0.70, 0.82, 0.94)
+            move_drag = max(-18.0, min(18.0, -self.facing * self.vx * 3.2))
+            cloth_wave = 6.5 * math.sin(t * 5.8)
 
-        kick_lift = max(0.0, pose["l_hip"], pose["r_hip"]) * 0.42
-        front_a1 = 8.0 + kick_lift + max(0.0, -move_drag) * 0.6 + cloth_wave * 0.6
-        front_a2 = 10.0 + cloth_wave * 1.15
-        m_lf1 = glm.rotate(glm.translate(J["pelvis"], glm.vec3(0.148, 0.01, 0.0)), math.radians(front_a1), glm.vec3(0.0, 0.0, 1.0))
-        dyn_part(assets.bevel_box, m_lf1, (0.0, -0.10, 0.0), (0.034, 0.21, 0.175), armor, mat="armor", spec=1.25, shiny=48.0, emissive=status_em, alpha=body_alpha)
-        m_lf2 = glm.rotate(glm.translate(m_lf1, glm.vec3(0.0, -0.19, 0.0)), math.radians(front_a2), glm.vec3(0.0, 0.0, 1.0))
-        dyn_part(assets.bevel_box, m_lf2, (0.0, -0.095, 0.0), (0.030, 0.19, 0.155), armor, mat="armor", spec=1.25, shiny=48.0, emissive=status_em, alpha=body_alpha)
-        dyn_part(assets.bevel_box, m_lf2, (0.004, -0.182, 0.0), (0.036, 0.026, 0.158), gold_trim, mat="metal", spec=1.8, shiny=78.0, alpha=body_alpha)
+            kick_lift = max(0.0, pose["l_hip"], pose["r_hip"]) * 0.42
+            front_a1 = 8.0 + kick_lift + max(0.0, -move_drag) * 0.6 + cloth_wave * 0.6
+            front_a2 = 10.0 + cloth_wave * 1.15
+            m_lf1 = glm.rotate(glm.translate(J["pelvis"], glm.vec3(0.148, 0.01, 0.0)), math.radians(front_a1), glm.vec3(0.0, 0.0, 1.0))
+            dyn_part(assets.bevel_box, m_lf1, (0.0, -0.10, 0.0), (0.034, 0.21, 0.175), armor, mat="armor", spec=1.25, shiny=48.0, emissive=status_em, alpha=body_alpha)
+            m_lf2 = glm.rotate(glm.translate(m_lf1, glm.vec3(0.0, -0.19, 0.0)), math.radians(front_a2), glm.vec3(0.0, 0.0, 1.0))
+            dyn_part(assets.bevel_box, m_lf2, (0.0, -0.095, 0.0), (0.030, 0.19, 0.155), armor, mat="armor", spec=1.25, shiny=48.0, emissive=status_em, alpha=body_alpha)
+            dyn_part(assets.bevel_box, m_lf2, (0.004, -0.182, 0.0), (0.036, 0.026, 0.158), gold_trim, mat="metal", spec=1.8, shiny=78.0, alpha=body_alpha)
 
-        back_a1 = -8.0 - abs(move_drag) * 0.5 - cloth_wave * 0.6
-        m_lb1 = glm.rotate(glm.translate(J["pelvis"], glm.vec3(-0.145, 0.01, 0.0)), math.radians(back_a1), glm.vec3(0.0, 0.0, 1.0))
-        dyn_part(assets.bevel_box, m_lb1, (0.0, -0.15, 0.0), (0.030, 0.30, 0.185), armor, mat="armor", spec=1.2, shiny=46.0, emissive=status_em, alpha=body_alpha)
+            back_a1 = -8.0 - abs(move_drag) * 0.5 - cloth_wave * 0.6
+            m_lb1 = glm.rotate(glm.translate(J["pelvis"], glm.vec3(-0.145, 0.01, 0.0)), math.radians(back_a1), glm.vec3(0.0, 0.0, 1.0))
+            dyn_part(assets.bevel_box, m_lb1, (0.0, -0.15, 0.0), (0.030, 0.30, 0.185), armor, mat="armor", spec=1.2, shiny=46.0, emissive=status_em, alpha=body_alpha)
 
-        for idx_r, (z_r, base_ang, ph) in enumerate(((0.036, -16.0, 0.0), (-0.036, -28.0, 1.3))):
-            w1 = 12.0 * math.sin(t * 6.8 + ph) + move_drag * 0.7
-            w2 = 16.0 * math.sin(t * 6.8 + ph - 1.1) + move_drag * 0.5
-            mr1 = glm.rotate(glm.translate(J["head"], glm.vec3(-0.140, 0.144 - 0.018 * idx_r, z_r)), math.radians(base_ang + w1), glm.vec3(0.0, 0.0, 1.0))
-            dyn_part(assets.bevel_box, mr1, (-0.085, 0.0, 0.0), (0.175, 0.036, 0.026), armor, mat="armor", spec=1.15, alpha=body_alpha)
-            mr2 = glm.rotate(glm.translate(mr1, glm.vec3(-0.165, 0.0, 0.0)), math.radians(w2), glm.vec3(0.0, 0.0, 1.0))
-            dyn_part(assets.bevel_box, mr2, (-0.080, 0.0, 0.0), (0.165, 0.030, 0.020), armor, mat="armor", spec=1.15, alpha=body_alpha)
+            for idx_r, (z_r, base_ang, ph) in enumerate(((0.036, -16.0, 0.0), (-0.036, -28.0, 1.3))):
+                w1 = 12.0 * math.sin(t * 6.8 + ph) + move_drag * 0.7
+                w2 = 16.0 * math.sin(t * 6.8 + ph - 1.1) + move_drag * 0.5
+                mr1 = glm.rotate(glm.translate(J["head"], glm.vec3(-0.140, 0.144 - 0.018 * idx_r, z_r)), math.radians(base_ang + w1), glm.vec3(0.0, 0.0, 1.0))
+                dyn_part(assets.bevel_box, mr1, (-0.085, 0.0, 0.0), (0.175, 0.036, 0.026), armor, mat="armor", spec=1.15, alpha=body_alpha)
+                mr2 = glm.rotate(glm.translate(mr1, glm.vec3(-0.165, 0.0, 0.0)), math.radians(w2), glm.vec3(0.0, 0.0, 1.0))
+                dyn_part(assets.bevel_box, mr2, (-0.080, 0.0, 0.0), (0.165, 0.030, 0.020), armor, mat="armor", spec=1.15, alpha=body_alpha)
 
-        if is_ermac:
-            pulse = 0.75 + 0.25 * math.sin(t * 6.0)
-            dyn_part(
-                assets.sphere, J["torso_b"], (0.182, 0.33, 0.0), (0.028, 0.062, 0.062),
-                (0.35, 1.0, 0.58), spec=2.0, shiny=96.0,
-                emissive=(0.22 * pulse, 0.88 * pulse, 0.40 * pulse), alpha=body_alpha
-            )
+            if is_ermac:
+                pulse = 0.75 + 0.25 * math.sin(t * 6.0)
+                dyn_part(
+                    assets.sphere, J["torso_b"], (0.182, 0.33, 0.0), (0.028, 0.062, 0.062),
+                    (0.35, 1.0, 0.58), spec=2.0, shiny=96.0,
+                    emissive=(0.22 * pulse, 0.88 * pulse, 0.40 * pulse), alpha=body_alpha
+                )
 
         # 3. Batched Anatomical X-Ray Skeleton Overlay
         if xray_active:
@@ -1531,7 +1950,11 @@ def resolve_combat(
     finish_him_window: bool = False, sfx_out: list[str] | None = None
 ) -> dict:
     sfx_out = sfx_out if sfx_out is not None else []
-    events = {"hit_stop": 0.0, "shake": 0.0, "flash": 0.0, "xray_trigger": False, "finisher_landed": False}
+    events = {
+        "hit_stop": 0.0, "shake": 0.0, "flash": 0.0,
+        "xray_trigger": False, "finisher_landed": False,
+        "shock_world": None, "zoom_punch": 0.0,
+    }
 
     if not f1.pit_falling and not f2.pit_falling:
         dx = f2.x - f1.x
@@ -1574,23 +1997,34 @@ def resolve_combat(
         cy = max(y0, min(p.y, y1))
         if (p.x - cx) ** 2 + (p.y - cy) ** 2 <= p.radius ** 2:
             p.alive = False
+            _, outer_c, light_c = PROJ_COLORS.get(p.kind, PROJ_COLORS["fire"])
             if defender.blocking:
                 defender.hp = max(1.0, defender.hp - 2.5)
-                defender.vx = p.direction * 2.2
+                defender.vx = p.direction * 2.4
+                defender.block_recoil_timer = 0.20
                 sfx_out.append("block")
-                fx.spawn_burst(p.x, p.y, 0.0, (0.85, 0.9, 1.0), count=14, speed=4.5)
-                events["shake"] = max(events["shake"], 0.12)
+                fx.spawn_burst(p.x, p.y, 0.0, (0.85, 0.94, 1.0), count=16, speed=5.0)
+                fx.spawn_shockwave(p.x, p.y, 0.08, (0.65, 0.88, 1.0), max_scale=0.95, duration=0.18)
+                fx.spawn_impact_light(p.x, p.y, (0.7, 0.9, 1.0), intensity=2.6)
+                events["shake"] = max(events["shake"], 0.14)
             else:
                 dmg_map = {"fire": 14.0, "ice": 10.0, "acid": 9.0, "soul": 15.0}
                 defender.hp = max(0.0, defender.hp - dmg_map.get(p.kind, 12.0))
                 attacker.meter = min(Fighter.MAX_METER, attacker.meter + 10.0)
+                defender.hit_jolt_timer = 0.12
+                defender.hit_zone = "mid"
+                fx.spawn_shockwave(p.x, p.y, 0.08, outer_c, max_scale=1.45, duration=0.25)
+                fx.spawn_impact_light(p.x, p.y, light_c, intensity=3.8, duration=0.22)
+                events["shock_world"] = (p.x, p.y, 0.0)
+                events["zoom_punch"] = max(events["zoom_punch"], 0.35)
 
                 if p.kind == "ice" and defender.hp > 0.0 and not finish_him_window:
                     defender.freeze_timer = 1.25
                     defender.state = "IDLE"
                     defender.current_move = None
                     sfx_out.append("iceball")
-                    fx.spawn_burst(p.x, p.y, 0.0, (0.30, 0.92, 1.0), count=26, speed=5.5)
+                    fx.spawn_burst(p.x, p.y, 0.0, (0.35, 0.95, 1.0), count=28, speed=6.0)
+                    fx.spawn_decal(defender.x, 0.0, (0.35, 0.88, 1.0), emissive=(0.08, 0.32, 0.45), radius=0.48, alpha=0.62)
                 elif p.kind == "acid" and defender.hp > 0.0 and not finish_him_window:
                     defender.poison_timer = 2.6
                     defender.vx = p.direction * 3.0
@@ -1598,7 +2032,8 @@ def resolve_combat(
                     defender.state_time = 0.0
                     defender._stun_duration = 0.28
                     sfx_out.append("acid")
-                    fx.spawn_burst(p.x, p.y, 0.0, (0.22, 1.0, 0.28), count=24, speed=5.5)
+                    fx.spawn_burst(p.x, p.y, 0.0, (0.25, 1.0, 0.30), count=26, speed=5.8)
+                    fx.spawn_decal(defender.x, 0.0, (0.18, 0.72, 0.16), emissive=(0.08, 0.42, 0.08), radius=0.44, alpha=0.68)
                 else:
                     defender.burn_timer = 1.2 if p.kind == "fire" else 0.0
                     defender.vx = p.direction * 4.8
@@ -1608,12 +2043,13 @@ def resolve_combat(
                     defender.state_time = 0.0
                     defender._stun_duration = 0.36
                     sfx_out.append("hit_heavy")
-                    _, outer_c, _ = PROJ_COLORS.get(p.kind, PROJ_COLORS["fire"])
-                    fx.spawn_burst(p.x, p.y, 0.0, outer_c, count=28, speed=6.2)
+                    fx.spawn_burst(p.x, p.y, 0.0, outer_c, count=30, speed=6.8, dir_bias=p.direction * 2.2)
+                    if p.kind == "fire":
+                        fx.spawn_decal(defender.x, 0.0, (0.05, 0.04, 0.04), emissive=(0.32, 0.09, 0.01), radius=0.46, alpha=0.72)
 
-                events["hit_stop"] = max(events["hit_stop"], 0.05)
-                events["shake"] = max(events["shake"], 0.22)
-                events["flash"] = max(events["flash"], 0.35)
+                events["hit_stop"] = max(events["hit_stop"], 0.055)
+                events["shake"] = max(events["shake"], 0.24)
+                events["flash"] = max(events["flash"], 0.38)
                 if finish_him_window or defender.hp <= 0.0:
                     _handle_ko_or_finisher(attacker, defender, p.direction * 6.0, 8.5, finish_him_window, events)
 
@@ -1630,35 +2066,66 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
     if blocked:
         defender.hp = max(1.0, defender.hp - mv.chip_damage)
         defender.vx = attacker.facing * (mv.knockback_x * 0.45)
+        defender.block_recoil_timer = 0.20
         attacker.meter = min(Fighter.MAX_METER, attacker.meter + mv.meter_gain * 0.4)
         sfx_out.append("block")
-        fx.spawn_burst(hx, hy, 0.0, (0.75, 0.88, 1.0), count=12, speed=4.2)
-        events["hit_stop"] = max(events["hit_stop"], 0.03)
-        events["shake"] = max(events["shake"], 0.08)
+        fx.spawn_burst(hx, hy, 0.0, (0.75, 0.90, 1.0), count=14, speed=5.0, dir_bias=-attacker.facing * 1.5)
+        fx.spawn_shockwave(hx, hy, 0.08, (0.55, 0.85, 1.0), max_scale=0.82, duration=0.17)
+        fx.spawn_impact_light(hx, hy, (0.65, 0.88, 1.0), intensity=2.5, duration=0.14)
+        events["hit_stop"] = max(events["hit_stop"], 0.035)
+        events["shake"] = max(events["shake"], 0.10)
         return
 
     defender.hp = max(0.0, defender.hp - mv.damage)
     defender.freeze_timer = 0.0
-    defender.stealth_timer = 0.0    # Getting hit breaks Reptile's invisibility!
+    defender.stealth_timer = 0.0
     attacker.meter = min(Fighter.MAX_METER, attacker.meter + mv.meter_gain)
     defender.meter = min(Fighter.MAX_METER, defender.meter + mv.damage * 0.45)
 
     attacker.combo_count = attacker.combo_count + 1 if attacker.combo_timer > 0.0 else 1
     attacker.combo_timer = 1.35
 
-    fx.spawn_burst(hx, hy, 0.0, (0.88, 0.06, 0.08), count=16, speed=5.8)
-    fx.spawn_burst(hx, hy, 0.0, (1.0, 0.82, 0.25), count=10, speed=6.5)
-
     heavy = mv.name in ("UPPERCUT", "KICK", "XRAY", "SWEEP", "SIGNATURE")
+    defender.hit_zone = "high" if mv.name in ("PUNCH", "UPPERCUT") else mv.hit_level
+    defender.hit_jolt_timer = 0.14 if heavy else 0.08
+    defender.bounced_on_deck = False
+
+    # Directional blood droplets (stamp persistent decals on stone floor!) + HDR impact sparks
+    fx.spawn_burst(
+        hx, hy, 0.0, (0.82, 0.04, 0.06),
+        count=24 if heavy else 12, speed=6.2 if heavy else 4.5,
+        kind="blood", dir_bias=attacker.facing * 2.4
+    )
+    fx.spawn_burst(
+        hx, hy, 0.0, (1.0, 0.84, 0.28),
+        count=16 if heavy else 9, speed=7.4 if heavy else 5.4,
+        kind="spark", dir_bias=attacker.facing * 2.8
+    )
+    fx.spawn_impact_light(
+        hx, hy, (1.0, 0.72, 0.28) if not mv.triggers_xray else (0.35, 0.92, 1.0),
+        intensity=3.8 if heavy else 2.4, duration=0.20 if heavy else 0.13
+    )
+    fx.spawn_shockwave(
+        hx, hy, 0.08,
+        attacker.rim_color if heavy else (1.0, 0.82, 0.35),
+        max_scale=1.55 if heavy else 0.78, duration=0.24 if heavy else 0.16
+    )
+    if mv.name == "UPPERCUT":
+        fx.spawn_shockwave(attacker.x + attacker.facing * 0.4, 0.02, 0.0, attacker.rim_color, max_scale=1.4, duration=0.25, ground=True)
+
+    if heavy:
+        events["shock_world"] = (hx, hy, 0.0)
+        events["zoom_punch"] = max(events["zoom_punch"], 0.65 if mv.name in ("UPPERCUT", "XRAY") else 0.38)
+
     if mv.triggers_xray:
         sfx_out.append("xray_crunch")
         events["xray_trigger"] = True
     else:
         sfx_out.append("hit_heavy" if heavy else "hit_light")
 
-    events["hit_stop"] = max(events["hit_stop"], 0.085 if heavy else 0.04)
-    events["shake"] = max(events["shake"], 0.34 if heavy else 0.14)
-    events["flash"] = max(events["flash"], 0.55 if heavy else 0.20)
+    events["hit_stop"] = max(events["hit_stop"], 0.095 if heavy else 0.045)
+    events["shake"] = max(events["shake"], 0.38 if heavy else 0.15)
+    events["flash"] = max(events["flash"], 0.58 if heavy else 0.22)
 
     if finish_him_window or defender.hp <= 0.0:
         _handle_ko_or_finisher(

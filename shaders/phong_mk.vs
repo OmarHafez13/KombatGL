@@ -11,6 +11,7 @@ uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
 uniform vec2 uvScale;
+uniform vec4 clipPlane;
 
 void main()
 {
@@ -18,5 +19,6 @@ void main()
     FragPos = vec3(worldPos);
     Normal = mat3(transpose(inverse(model))) * aNormal;
     TexCoord = aTexCoord * uvScale;
+    gl_ClipDistance[0] = dot(worldPos, clipPlane);
     gl_Position = projection * view * worldPos;
 }

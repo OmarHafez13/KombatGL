@@ -16,6 +16,8 @@ import os
 import glfw
 import glm
 import numpy as np
+import OpenGL
+OpenGL.ERROR_CHECKING = False
 from OpenGL import GL
 from PIL import Image
 
@@ -124,6 +126,9 @@ class Shader:
                 x, y, z = x[0], x[1], x[2]
         GL.glUniform3f(self._loc(name), float(x), float(y), float(z))
 
+    def set_vec4(self, name, x, y, z, w):
+        GL.glUniform4f(self._loc(name), float(x), float(y), float(z), float(w))
+
     def set_mat4(self, name, matrix):
         GL.glUniformMatrix4fv(
             self._loc(name), 1, GL.GL_FALSE, glm.value_ptr(matrix)
@@ -168,6 +173,13 @@ def load_texture(path, flip=True, repeat=True):
         fmt, GL.GL_UNSIGNED_BYTE, data
     )
     GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+    # Enable up to 16x Anisotropic Filtering so receding floor stones stay razor-sharp
+    try:
+        max_aniso = GL.glGetFloatv(0x84FF)  # GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+        if max_aniso and max_aniso > 1.0:
+            GL.glTexParameterf(GL.GL_TEXTURE_2D, 0x84FE, min(float(max_aniso), 16.0))
+    except Exception:
+        pass
     return tex
 
 
@@ -633,6 +645,49 @@ def make_cone_mesh(segments=16):
     return Mesh(np.array(verts, dtype=np.float32), np.array(idxs, dtype=np.uint32))
 
 
+def make_ring_mesh(inner_r=0.0, outer_r=0.5, segments=32):
+    """Flat XZ disc (inner_r=0) or annulus shockwave ring (inner_r>0) with radial UVs."""
+    verts = []
+    idxs = []
+    if inner_r <= 1e-4:
+        verts.extend([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0])
+        for i in range(segments + 1):
+            ang = (i / segments) * 2.0 * math.pi
+            cx, cz = outer_r * math.cos(ang), outer_r * math.sin(ang)
+            verts.extend([cx, 0.0, cz, 0.0, 1.0, 0.0, i / segments, 1.0])
+        for i in range(segments):
+            idxs.extend([0, i + 2, i + 1])
+    else:
+        for i in range(segments + 1):
+            u = i / segments
+            ang = u * 2.0 * math.pi
+            ca, sa = math.cos(ang), math.sin(ang)
+            verts.extend([inner_r * ca, 0.0, inner_r * sa, 0.0, 1.0, 0.0, u, 0.0])
+            verts.extend([outer_r * ca, 0.0, outer_r * sa, 0.0, 1.0, 0.0, u, 1.0])
+        for i in range(segments):
+            b = i * 2
+            idxs.extend([b, b + 2, b + 3, b, b + 3, b + 1])
+    return Mesh(np.array(verts, dtype=np.float32), np.array(idxs, dtype=np.uint32))
+
+
+def make_splatter_mesh(segments=28):
+    """Organic multi-lobed irregular splatter shape on XZ plane for realistic floor blood/scorch decals."""
+    verts = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0]
+    idxs = []
+    for i in range(segments + 1):
+        ang = (i / segments) * 2.0 * math.pi
+        r = 0.5 * (
+            0.74
+            + 0.16 * math.sin(ang * 5.0 + 0.6)
+            + 0.10 * math.cos(ang * 9.0 - 1.1)
+            + 0.06 * math.sin(ang * 13.0)
+        )
+        verts.extend([r * math.cos(ang), 0.0, r * math.sin(ang), 0.0, 1.0, 0.0, i / segments, 1.0])
+    for i in range(segments):
+        idxs.extend([0, i + 2, i + 1])
+    return Mesh(np.array(verts, dtype=np.float32), np.array(idxs, dtype=np.uint32))
+
+
 def make_skybox_vao():
     """36-vertex unit cube VAO (positions only) for GL_TEXTURE_CUBE_MAP skybox."""
     sky_verts = CUBE_VERTICES.reshape(-1, 8)[:, :3].astype(np.float32).ravel() * 2.0
@@ -696,9 +751,10 @@ class Framebuffer:
 
         self.color_tex = GL.glGenTextures(1)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.color_tex)
+        # 16-bit floating-point HDR color attachment preserves >1.0 emissive radiance for Bloom & ACES!
         GL.glTexImage2D(
-            GL.GL_TEXTURE_2D, 0, GL.GL_RGB, self.width, self.height, 0,
-            GL.GL_RGB, GL.GL_UNSIGNED_BYTE, None
+            GL.GL_TEXTURE_2D, 0, GL.GL_RGBA16F, self.width, self.height, 0,
+            GL.GL_RGBA, GL.GL_FLOAT, None
         )
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)

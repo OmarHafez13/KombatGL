@@ -210,6 +210,8 @@ def main():
     phong.use()
     phong.set_int("diffuseMap", 0)
     phong.set_int("specularMap", 1)
+    phong.set_int("normalMap", 2)
+    phong.set_vec4("clipPlane", 0.0, 1.0, 0.0, 10000.0)
     sky_shader.use()
     sky_shader.set_int("skybox", 0)
     post_shader.use()
@@ -240,6 +242,9 @@ def main():
     shake_timer = 0.0
     hit_flash = 0.0
     xray_timer = 0.0
+    zoom_punch = 0.0
+    shock_world = None
+    shock_elapsed = -1.0
 
     round_num = 1
     round_timer = 99.0
@@ -430,6 +435,13 @@ def main():
 
             shake_timer = max(0.0, shake_timer - raw_dt * 1.8)
             hit_flash = max(0.0, hit_flash - raw_dt * 3.2)
+            zoom_punch = max(0.0, zoom_punch - raw_dt * 3.0)
+            if shock_elapsed >= 0.0:
+                shock_elapsed += raw_dt / 0.42
+                if shock_elapsed >= 1.0:
+                    shock_elapsed = -1.0
+            p1.tick_visual_jolts(raw_dt)
+            p2.tick_visual_jolts(raw_dt)
 
             if sim_dt > 0.0:
                 sfx_events: list[str] = []
@@ -470,6 +482,10 @@ def main():
                 hit_stop = max(hit_stop, ev["hit_stop"])
                 shake_timer = max(shake_timer, ev["shake"])
                 hit_flash = max(hit_flash, ev["flash"])
+                zoom_punch = max(zoom_punch, ev.get("zoom_punch", 0.0))
+                if ev.get("shock_world") is not None:
+                    shock_world = ev["shock_world"]
+                    shock_elapsed = 0.0
                 if ev["xray_trigger"]:
                     xray_timer = 1.25
                 if ev["finisher_landed"]:
@@ -590,36 +606,79 @@ def main():
             cam_pos = cam_pos + (desired_pos - cam_pos) * lerp
 
             shake_off = glm.vec3(0.0)
+            up_vec = glm.vec3(0.0, 1.0, 0.0)
             if shake_timer > 0.0 and not in_menus:
                 shake_off.x = math.sin(now * 58.0) * shake_timer * 0.25
                 shake_off.y = math.cos(now * 67.0) * shake_timer * 0.20
+                roll = math.sin(now * 41.0) * shake_timer * 0.045
+                up_vec = glm.normalize(glm.vec3(math.sin(roll), math.cos(roll), 0.0))
 
             active_cam_pos = cam_pos + shake_off
-            view = glm.lookAt(active_cam_pos, cam_focus + shake_off * 0.5, glm.vec3(0.0, 1.0, 0.0))
+            view = glm.lookAt(active_cam_pos, cam_focus + shake_off * 0.5, up_vec)
 
         if fb_w > 0 and fb_h > 0:
             fbo.resize(fb_w, fb_h)
-        proj = glm.perspective(glm.radians(45.0), max(fb_w, 1) / max(fb_h, 1), 0.1, 90.0)
+        dyn_fov = 45.0 - (zoom_punch * 4.8 if not in_menus else 0.0)
+        proj = glm.perspective(glm.radians(dyn_fov), max(fb_w, 1) / max(fb_h, 1), 0.1, 90.0)
         finish_him_fx = (round_state == "FINISH_HIM") and not in_menus
+        is_xray = (xray_timer > 0.0) and (debug_mode == 0) and not in_menus
 
-        # --- Pass 1: 3D World into FBO ---
+        # --- Pass 1: HDR 3D World + Stencil Planar Wet-Stone Reflections into FBO ---
         fbo.bind()
         GL.glClearColor(0.04, 0.04, 0.09, 1.0)
-        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+        GL.glClearStencil(0)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT | GL.GL_STENCIL_BUFFER_BIT)
 
         if debug_mode == 1:
             GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_LINE)
 
         phong.use()
-        phong.set_mat4("view", view)
         phong.set_mat4("projection", proj)
         phong.set_vec3("viewPos", active_cam_pos)
         phong.set_int("debugMode", debug_mode)
-
         arena.setup_lights(phong, now, extra_lights=fx.active_point_lights(), finish_him=finish_him_fx)
-        arena.draw(phong, now)
 
-        is_xray = (xray_timer > 0.0) and (debug_mode == 0) and not in_menus
+        # Pass 1A: Stencil-Masked Real-Time Planar Reflections on Wet Bridge Deck (y = 0.0)
+        use_planar_refl = (debug_mode == 0) and (not is_xray)
+        if use_planar_refl:
+            GL.glEnable(GL.GL_STENCIL_TEST)
+            GL.glStencilFunc(GL.GL_ALWAYS, 1, 0xFF)
+            GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_REPLACE)
+            GL.glStencilMask(0xFF)
+            GL.glColorMask(GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE)
+            GL.glDepthMask(GL.GL_FALSE)
+            phong.set_mat4("view", view)
+            arena.draw_bridge_stencil_mask(phong)
+
+            GL.glColorMask(GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glStencilFunc(GL.GL_EQUAL, 1, 0xFF)
+            GL.glStencilMask(0x00)
+            GL.glEnable(GL.GL_CLIP_DISTANCE0)
+            phong.set_vec4("clipPlane", 0.0, 1.0, 0.0, 0.02)
+            refl_view = view * glm.scale(glm.mat4(1.0), glm.vec3(1.0, -1.0, 1.0))
+            phong.set_mat4("view", refl_view)
+            arena.draw_reflected_props(phong, now)
+            p1.draw(phong, assets, xray_active=False, reflection_pass=True)
+            p2.draw(phong, assets, xray_active=False, reflection_pass=True)
+            fx.draw(phong, assets)
+
+            GL.glDisable(GL.GL_CLIP_DISTANCE0)
+            phong.set_vec4("clipPlane", 0.0, 1.0, 0.0, 10000.0)
+            GL.glDisable(GL.GL_STENCIL_TEST)
+            GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
+
+        # Pass 1B: Main 3D Scene + Blended Wet-Stone Bridge + Contact Shadows + Battle Decals
+        phong.use()
+        phong.set_mat4("view", view)
+        if use_planar_refl:
+            arena.draw_bridge_surface(phong, blend_reflection=True)
+        arena.draw(phong, now, skip_top_surface=use_planar_refl)
+
+        if debug_mode == 0:
+            arena.draw_contact_shadows(phong, (p1, p2))
+            fx.draw_decals(phong, assets)
+
         p1.draw(phong, assets, xray_active=is_xray)
         p2.draw(phong, assets, xray_active=is_xray)
         fx.draw(phong, assets)
@@ -635,10 +694,21 @@ def main():
         if debug_mode == 0:
             arena.draw_skybox(sky_shader, view, proj, finish_him=finish_him_fx)
 
-        # --- Pass 2: FBO Post-Processing ---
+        # --- Pass 2: HDR FBO Post-Processing (Bloom + Shockwave Refraction + ACES Tone Mapping) ---
+        shock_uv = (0.5, 0.5)
+        active_shock = -1.0
+        if shock_elapsed >= 0.0 and shock_world is not None and not in_menus:
+            clip = proj * view * glm.vec4(shock_world[0], shock_world[1], shock_world[2], 1.0)
+            if clip.w > 0.05:
+                shock_uv = (float(clip.x / clip.w) * 0.5 + 0.5, float(clip.y / clip.w) * 0.5 + 0.5)
+                active_shock = shock_elapsed
+
         low_hp = 1.0 if (not in_menus and min(p1.hp, p2.hp) < 25.0 and round_state == "FIGHT") else 0.0
         post_shader.use()
         post_shader.set_float("time", now)
+        post_shader.set_vec2("texelSize", 1.0 / max(fb_w, 1), 1.0 / max(fb_h, 1))
+        post_shader.set_vec2("shockCenter", shock_uv[0], shock_uv[1])
+        post_shader.set_float("shockTime", active_shock)
         post_shader.set_float("lowHpPulse", low_hp)
         post_shader.set_float("hitFlash", min(1.0, hit_flash) if not in_menus else 0.0)
         post_shader.set_float("xrayMode", 1.0 if is_xray else 0.0)
