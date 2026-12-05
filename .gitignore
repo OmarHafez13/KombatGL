@@ -11,3 +11,4 @@ Thumbs.db
 
 # Large / copyrighted local background music (game falls back to procedural mk_bgm.wav)
 resources/audio/youtube_bgm.wav
+resources/audio/youtube_bgm_balanced.wav

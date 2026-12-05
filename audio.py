@@ -205,7 +205,7 @@ def generate_all_audio():
 
         bgm[s0:s0 + step_samples] = lead + bass + drum
 
-    _write_wav("mk_bgm.wav", bgm * 0.38)
+    _write_wav("mk_bgm.wav", bgm * 0.22)
     _ensure_scorpion_voice()
 
 
@@ -280,10 +280,38 @@ def _ensure_scorpion_voice():
     _write_wav("get_over_here.wav", roar * 0.9)
 
 
+def _ensure_balanced_yt_bgm(gain: float = 0.18) -> str | None:
+    """Attenuates loud 0-dBFS `youtube_bgm.wav` to a comfortable -15 dB background mix (`youtube_bgm_balanced.wav`)."""
+    raw_yt = os.path.join(AUDIO_DIR, "youtube_bgm.wav")
+    if not os.path.exists(raw_yt):
+        return None
+    quiet_yt = os.path.join(AUDIO_DIR, "youtube_bgm_balanced.wav")
+    if os.path.exists(quiet_yt) and os.path.getmtime(quiet_yt) >= os.path.getmtime(raw_yt):
+        return quiet_yt
+    try:
+        with wave.open(raw_yt, "rb") as src, wave.open(quiet_yt, "wb") as dst:
+            params = src.getparams()
+            dst.setparams(params)
+            if params.sampwidth == 2:
+                while True:
+                    chunk = src.readframes(65536)
+                    if not chunk:
+                        break
+                    arr = np.frombuffer(chunk, dtype=np.int16)
+                    scaled = np.clip(arr.astype(np.float32) * gain, -32768.0, 32767.0).astype(np.int16)
+                    dst.writeframes(scaled.tobytes())
+            else:
+                return raw_yt
+        return quiet_yt
+    except Exception:
+        return raw_yt
+
+
 def ensure_audio_files():
     needed = ["mk_bgm.wav", "hit_heavy.wav", "spear_throw.wav", "xray_crunch.wav", "get_over_here.wav"]
     if not all(os.path.exists(os.path.join(AUDIO_DIR, f)) for f in needed):
         generate_all_audio()
+    _ensure_balanced_yt_bgm()
 
 
 # ===========================================================================
@@ -332,9 +360,9 @@ class SoundManager:
         def cmd(s: str) -> int:
             return mci(s, buf, 255, 0)
 
-        yt_wav_path = os.path.join(AUDIO_DIR, "youtube_bgm.wav")
+        balanced_yt = _ensure_balanced_yt_bgm()
         synth_wav_path = os.path.join(AUDIO_DIR, "mk_bgm.wav")
-        bgm_path = yt_wav_path if os.path.exists(yt_wav_path) else synth_wav_path
+        bgm_path = balanced_yt if (balanced_yt and os.path.exists(balanced_yt)) else synth_wav_path
         bgm_loaded = False
 
         while True:

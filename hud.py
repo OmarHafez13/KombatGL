@@ -1,13 +1,11 @@
-"""hud.py - 2D Orthographic Mortal Kombat Arcade HUD, Menus & Character Select.
+"""hud.py - Unified 2D Orthographic Mortal Kombat Arcade HUD, Fighter Select & Arena Select.
 
 Draws all 2D UI elements in pixel coordinates (0..width, 0..height, top-left origin)
 using a single batched dynamic VBO (`GL_DYNAMIC_DRAW`) and `shaders/hud.vs` + `hud.fs`:
-  1. Classic MK Top Health Bars (with smooth draining red damage-lag bar & gold border)
-  2. Fighter Nameplates, Round Win Medallions, Special/X-Ray Meters, & 99s Center Timer
-  3. Center-Screen Arcade Announcements ("ROUND 1", "FIGHT!", "GET OVER HERE!", "FINISH HIM!")
-  4. Interactive Mode & Difficulty Menu (Up/Down + Enter OR Mouse Hover/Click!)
-  5. Interactive 4-Ninja Character Select Screen (Scorpion, Sub-Zero, Reptile, Ermac!)
-  6. Optional Live AI Neural Network Probability Bars ('B' key toggle for TA Viva!)
+  1. Unified 3-Step Arcade Top Stepper (`1. MODE` -> `2. FIGHTERS` -> `3. ARENA`)
+  2. Redesigned Character Select with P1/P2 Fighter Dossier Panels, Attribute Bars & Ninja Mask Emblems
+  3. Matching 3-World Map Select with Animated Mini-Diorama Thumbnails & Live 3D Stage Switching
+  4. Combat HUD: Health Bars (with red damage-lag), Super Meters, Medallions, Callouts & Neural AI Panel
 """
 import ctypes
 import math
@@ -17,6 +15,7 @@ import numpy as np
 from OpenGL import GL
 
 from ai_fighter import ACTION_NAMES, AIFighterController
+from arena import STAGE_ROSTER
 from fighter import NINJA_ROSTER, Fighter
 
 _FONT = {
@@ -61,23 +60,36 @@ _FONT = {
     ":": ("00000", "00100", "00100", "00000", "00100", "00100", "00000"),
     "!": ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
     ".": ("00000", "00000", "00000", "00000", "00000", "00100", "00100"),
+    ",": ("00000", "00000", "00000", "00000", "00100", "00100", "01000"),
     "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
+    "|": ("00100", "00100", "00100", "00100", "00100", "00100", "00100"),
     "%": ("11001", "11010", "00010", "00100", "01000", "01011", "10011"),
     "[": ("01110", "01000", "01000", "01000", "01000", "01000", "01110"),
     "]": ("01110", "00010", "00010", "00010", "00010", "00010", "01110"),
     "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
     ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
     "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+    "=": ("00000", "11111", "00000", "11111", "00000", "00000", "00000"),
+    "?": ("01110", "10001", "00010", "00100", "00100", "00000", "00100"),
+    "'": ("00100", "00100", "00000", "00000", "00000", "00000", "00000"),
     ">": ("10000", "01100", "00110", "00011", "00110", "01100", "10000"),
+    "<": ("00001", "00110", "01100", "11000", "01100", "00110", "00001"),
 }
 
 MENU_ITEMS = [
-    ("AI_EASY",   "1P VS AI  -  EASY (NOVICE)",     "Chill pace, slow AI reactions, great for combos"),
-    ("AI_MEDIUM", "1P VS AI  -  MEDIUM (BALANCED)", "Balanced arcade fight with fair openings"),
-    ("AI_HARD",   "1P VS AI  -  HARD (MASTER)",     "Fast reflexes + adapts to your habits!"),
-    ("PVP",       "2 PLAYERS -  LOCAL VERSUS",      "P1 (WASD+FGRHET) vs P2 (Arrows+JKUILO)"),
-    ("SPECTATE",  "SPECTATE  -  AI VS AI DEMO",     "Watch two trained Neural AIs battle live"),
+    ("AI_EASY",   "1P VS AI  -  EASY (NOVICE)",     "Chill pace, slower AI cadence, great for learning moves"),
+    ("AI_MEDIUM", "1P VS AI  -  MEDIUM (WARRIOR)",  "Balanced arcade duel with tactical openings"),
+    ("AI_HARD",   "1P VS AI  -  HARD (GRANDMASTER)","Fast reflexes + adapts live to counter your habits!"),
+    ("PVP",       "2 PLAYERS -  LOCAL VERSUS",      "Couch PvP: Keyboard or 2 PS4/PS5 Controllers"),
+    ("SPECTATE",  "SPECTATE  -  AI VS AI SHOWCASE", "Watch two trained Neural Network AIs battle live"),
 ]
+
+NINJA_STATS = {
+    "scorpion": (0.94, 0.85, 0.88, "SHIRAI RYU"),
+    "subzero":  (0.86, 0.82, 0.96, "LIN KUEI"),
+    "reptile":  (0.78, 0.96, 0.86, "ZATERRA"),
+    "ermac":    (0.90, 0.78, 0.98, "OUTWORLD"),
+}
 
 
 class ArcadeHUD:
@@ -88,7 +100,7 @@ class ArcadeHUD:
 
         GL.glBindVertexArray(self.vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
-        self._capacity_bytes = 256 * 1024
+        self._capacity_bytes = 512 * 1024
         GL.glBufferData(GL.GL_ARRAY_BUFFER, self._capacity_bytes, None, GL.GL_DYNAMIC_DRAW)
         stride = 6 * 4
         GL.glVertexAttribPointer(0, 2, GL.GL_FLOAT, GL.GL_FALSE, stride, ctypes.c_void_p(0))
@@ -100,9 +112,23 @@ class ArcadeHUD:
         self._verts: list[float] = []
         self._menu_rects: list[tuple[float, float, float, float]] = []
         self._char_rects: list[tuple[float, float, float, float]] = []
+        self._map_rects: list[tuple[float, float, float, float]] = []
 
     def _begin(self):
         self._verts.clear()
+
+    def _tri(self, x1, y1, x2, y2, x3, y3, color: tuple):
+        r, g, b = color[0], color[1], color[2]
+        a = color[3] if len(color) > 3 else 1.0
+        self._verts.extend([
+            x1, y1, r, g, b, a,
+            x2, y2, r, g, b, a,
+            x3, y3, r, g, b, a,
+        ])
+
+    def _diamond(self, cx: float, cy: float, rx: float, ry: float, color: tuple):
+        self._tri(cx, cy - ry, cx - rx, cy, cx + rx, cy, color)
+        self._tri(cx - rx, cy, cx, cy + ry, cx + rx, cy, color)
 
     def _rect(self, x: float, y: float, w: float, h: float, color: tuple):
         if w <= 0.0 or h <= 0.0:
@@ -131,6 +157,150 @@ class ArcadeHUD:
         self._rect(x, y + h - thick, w, thick, color)
         self._rect(x, y, thick, h, color)
         self._rect(x + w - thick, y, thick, h, color)
+
+    def _ornate_panel(self, x: float, y: float, w: float, h: float, accent: tuple, active: bool = False, alpha: float = 0.92):
+        top_c = (accent[0] * 0.22 + 0.05, accent[1] * 0.22 + 0.05, accent[2] * 0.22 + 0.09, alpha)
+        bot_c = (0.04, 0.04, 0.08, min(0.97, alpha + 0.04))
+        self._rect_vgrad(x, y, w, h, top_c, bot_c)
+
+        b_col = (*accent, 1.0) if active else (accent[0] * 0.55 + 0.15, accent[1] * 0.55 + 0.15, accent[2] * 0.55 + 0.22, 0.85)
+        self._border(x, y, w, h, 2.8 if active else 1.5, b_col)
+        self._border(x + 4, y + 4, w - 8, h - 8, 1.0, (1.0, 1.0, 1.0, 0.14 if not active else 0.32))
+
+        # Corner L-brackets for cohesive Mortal Kombat tournament aesthetic
+        clen = 14.0 if active else 10.0
+        cth = 3.5 if active else 2.0
+        ccol = (1.0, 0.92, 0.52, 1.0) if active else b_col
+        for cx, cy, sx, sy in ((x, y, 1, 1), (x + w, y, -1, 1), (x, y + h, 1, -1), (x + w, y + h, -1, -1)):
+            rx = cx if sx > 0 else cx - clen
+            ry = cy if sy > 0 else cy - cth
+            self._rect(rx, ry, clen, cth, ccol)
+            vx = cx if sx > 0 else cx - cth
+            vy = cy if sy > 0 else cy - clen
+            self._rect(vx, vy, cth, clen, ccol)
+
+    def _draw_stepper_header(self, width: int, step_idx: int, title: str, subtitle: str, sub_col: tuple):
+        """Unified top arcade navigation header across Mode, Fighter & Arena Select."""
+        self._rect_vgrad(0, 0, width, 86, (0.04, 0.03, 0.08, 0.94), (0.07, 0.05, 0.12, 0.86))
+        self._rect(0, 84, width, 2.5, (0.92, 0.72, 0.20, 0.95))
+
+        steps = ("1. MODE", "2. FIGHTERS", "3. ARENA")
+        pill_w, pill_h, gap = 128.0, 20.0, 26.0
+        tot_w = len(steps) * pill_w + (len(steps) - 1) * gap
+        sx0 = (width - tot_w) * 0.5
+        for i, label in enumerate(steps):
+            px = sx0 + i * (pill_w + gap)
+            py = 8.0
+            is_cur = (i + 1 == step_idx)
+            is_done = (i + 1 < step_idx)
+            if is_cur:
+                self._rect(px, py, pill_w, pill_h, (0.88, 0.65, 0.14, 0.96))
+                self._border(px, py, pill_w, pill_h, 1.5, (1.0, 0.92, 0.55, 1.0))
+                self._text_centered(px + pill_w * 0.5, py + 5, label, 1.4, (0.06, 0.05, 0.09, 1.0), shadow=False)
+            elif is_done:
+                self._rect(px, py, pill_w, pill_h, (0.14, 0.30, 0.22, 0.90))
+                self._border(px, py, pill_w, pill_h, 1.2, (0.35, 0.85, 0.52, 0.9))
+                self._text_centered(px + pill_w * 0.5, py + 5, label, 1.35, (0.65, 0.98, 0.75, 1.0), shadow=False)
+            else:
+                self._rect(px, py, pill_w, pill_h, (0.10, 0.10, 0.16, 0.80))
+                self._border(px, py, pill_w, pill_h, 1.0, (0.32, 0.34, 0.46, 0.8))
+                self._text_centered(px + pill_w * 0.5, py + 5, label, 1.35, (0.58, 0.62, 0.72, 0.9), shadow=False)
+
+            if i < len(steps) - 1:
+                mx = px + pill_w + gap * 0.5
+                self._rect(px + pill_w + 4, py + 9, gap - 8, 2.0, (0.65, 0.52, 0.20, 0.8))
+                self._diamond(mx, py + 10, 4.0, 4.0, (0.95, 0.76, 0.22, 1.0))
+
+        self._text_centered(width * 0.5, 34, title, 3.1, (1.0, 0.82, 0.20, 1.0))
+        self._text_centered(width * 0.5, 62, subtitle, 1.55, sub_col)
+
+    def _draw_footer_bar(self, width: int, height: int, text: str):
+        self._rect(0, height - 28, width, 28, (0.04, 0.03, 0.08, 0.90))
+        self._rect(0, height - 28, width, 1.5, (0.75, 0.58, 0.18, 0.75))
+        self._text_centered(width * 0.5, height - 19, text, 1.40, (0.92, 0.86, 0.62, 1.0), shadow=False)
+
+    def _draw_ninja_emblem(self, x: float, y: float, size: float, info: dict):
+        """Procedural stylized 2D MK Ninja Cowl + Glowing Eyes + V-Menpo Mask portrait!"""
+        ac = info["armor"]
+        sc = info["suit"]
+        ec = info["eyes"]
+        arch = info["archetype"]
+
+        # Portrait frame backdrop
+        self._rect_vgrad(x, y, size, size, (ac[0] * 0.35, ac[1] * 0.35, ac[2] * 0.35, 0.95), (0.05, 0.05, 0.09, 0.98))
+        self._border(x, y, size, size, 1.8, (*ac, 0.95))
+
+        cx, cy = x + size * 0.5, y + size * 0.52
+        r = size * 0.34
+        # Dark hood silhouette
+        self._rect(cx - r, cy - r * 0.95, r * 2.0, r * 1.85, (*sc, 1.0))
+        self._rect(cx - r * 0.82, cy - r * 1.10, r * 1.64, r * 0.22, (*(ac if arch == "ermac" else sc), 1.0))
+
+        # Exposed brow skin strip + glowing ninja eyes
+        skin_c = (0.38, 0.78, 0.35, 1.0) if arch == "reptile" else (0.85, 0.66, 0.52, 1.0)
+        self._rect(cx - r * 0.72, cy - r * 0.38, r * 1.44, r * 0.38, skin_c)
+        self._rect(cx - r * 0.56, cy - r * 0.25, r * 0.38, r * 0.16, (*ec, 1.0))
+        self._rect(cx + r * 0.18, cy - r * 0.25, r * 0.38, r * 0.16, (*ec, 1.0))
+        if arch == "subzero":
+            # Sub-Zero eye scar!
+            self._rect(cx + r * 0.34, cy - r * 0.36, 2.2, r * 0.40, (0.85, 0.16, 0.16, 1.0))
+
+        # Colored V-Menpo Respirator Mask + Gunmetal Center Grille!
+        self._rect(cx - r * 0.76, cy + r * 0.02, r * 1.52, r * 0.78, (*ac, 1.0))
+        self._tri(cx - r * 0.76, cy + r * 0.80, cx, cy + r * 1.05, cx + r * 0.76, cy + r * 0.80, (*ac, 1.0))
+        self._rect(cx - r * 0.22, cy + r * 0.04, r * 0.44, r * 0.82, (0.28, 0.30, 0.36, 1.0))
+        for vy in (0.20, 0.42, 0.64):
+            self._rect(cx - r * 0.58, cy + r * vy, r * 0.26, 2.2, (0.08, 0.08, 0.10, 1.0))
+            self._rect(cx + r * 0.32, cy + r * vy, r * 0.26, 2.2, (0.08, 0.08, 0.10, 1.0))
+
+    def _draw_stage_diorama(self, x: float, y: float, w: float, h: float, stage_key: str, now: float):
+        """Draws a live animated 2D mini-diorama preview banner inside each Arena Card!"""
+        if stage_key == "the_pit":
+            self._rect_vgrad(x, y, w, h, (0.08, 0.08, 0.22, 1.0), (0.18, 0.10, 0.22, 1.0))
+            # Giant Full Moon
+            self._diamond(x + w * 0.5, y + h * 0.36, 18, 18, (0.94, 0.96, 1.0, 0.95))
+            self._rect(x + w * 0.5 - 13, y + h * 0.36 - 13, 26, 26, (0.96, 0.97, 1.0, 0.95))
+            # Silhouetted mountains + bridge + fire braziers + spikes
+            self._tri(x, y + h, x + w * 0.28, y + h * 0.48, x + w * 0.55, y + h, (0.05, 0.05, 0.10, 1.0))
+            self._tri(x + w * 0.45, y + h, x + w * 0.76, y + h * 0.44, x + w, y + h, (0.05, 0.05, 0.10, 1.0))
+            self._rect(x + 12, y + h * 0.68, w - 24, 6, (0.52, 0.48, 0.56, 1.0))
+            flk = 2.0 * math.sin(now * 10.0)
+            for bx in (0.24, 0.76):
+                self._tri(x + w * bx - 5, y + h * 0.68, x + w * bx, y + h * 0.44 + flk, x + w * bx + 5, y + h * 0.68, (1.0, 0.58, 0.12, 1.0))
+            for sx in np.linspace(x + 20, x + w - 20, 9):
+                self._tri(sx - 3, y + h, sx, y + h - 9, sx + 3, y + h, (0.68, 0.72, 0.82, 0.9))
+
+        elif stage_key == "dead_pool":
+            self._rect_vgrad(x, y, w, h, (0.05, 0.10, 0.06, 1.0), (0.08, 0.32, 0.10, 1.0))
+            # Swinging dungeon chains & hooks
+            sw = 3.5 * math.sin(now * 2.5)
+            for hx in (0.22, 0.50, 0.78):
+                cx = x + w * hx + sw
+                self._rect(cx - 1.5, y + 2, 3.0, h * 0.46, (0.42, 0.45, 0.42, 1.0))
+                self._diamond(cx, y + h * 0.50, 5.0, 5.0, (0.62, 0.66, 0.62, 1.0))
+            # Iron bridge + glowing bubbling green acid vat below!
+            self._rect(x + 10, y + h * 0.62, w - 20, 6, (0.36, 0.38, 0.35, 1.0))
+            self._rect_vgrad(x + 2, y + h * 0.74, w - 4, h * 0.24, (0.24, 0.96, 0.30, 0.95), (0.10, 0.55, 0.14, 1.0))
+            for bi, bx in enumerate((0.20, 0.42, 0.65, 0.82)):
+                by = y + h * 0.82 - 4.0 * abs(math.sin(now * 3.5 + bi))
+                self._diamond(x + w * bx, by, 4.5, 3.5, (0.65, 1.0, 0.55, 0.95))
+
+        else:  # frost_shrine
+            self._rect_vgrad(x, y, w, h, (0.05, 0.14, 0.28, 1.0), (0.12, 0.32, 0.48, 1.0))
+            # Shimmering Aurora Borealis ribbon
+            aw = 3.0 * math.sin(now * 2.2)
+            self._rect_vgrad(x + 14, y + 8 + aw, w - 28, 12, (0.22, 0.95, 0.68, 0.65), (0.55, 0.28, 0.95, 0.35))
+            # Snow peaks + Crimson Torii Pagoda Gate + Cyan Ice Spires + Mirror Ice Deck
+            self._tri(x + 6, y + h * 0.72, x + w * 0.22, y + h * 0.32, x + w * 0.42, y + h * 0.72, (0.55, 0.85, 1.0, 0.85))
+            self._tri(x + w * 0.58, y + h * 0.72, x + w * 0.78, y + h * 0.32, x + w - 6, y + h * 0.72, (0.55, 0.85, 1.0, 0.85))
+            tx1, tx2 = x + w * 0.36, x + w * 0.64
+            self._rect(tx1, y + h * 0.28, 4.5, h * 0.44, (0.88, 0.16, 0.16, 1.0))
+            self._rect(tx2 - 4.5, y + h * 0.28, 4.5, h * 0.44, (0.88, 0.16, 0.16, 1.0))
+            self._rect(tx1 - 10, y + h * 0.26, (tx2 - tx1) + 20, 5.0, (0.92, 0.18, 0.18, 1.0))
+            self._rect(tx1 - 6, y + h * 0.38, (tx2 - tx1) + 12, 3.5, (0.88, 0.16, 0.16, 1.0))
+            self._rect_vgrad(x + 8, y + h * 0.72, w - 16, h * 0.24, (0.45, 0.88, 1.0, 0.92), (0.20, 0.55, 0.82, 0.96))
+
+        self._border(x, y, w, h, 1.2, (1.0, 1.0, 1.0, 0.25))
 
     @staticmethod
     def text_width(text: str, scale: float) -> float:
@@ -189,29 +359,28 @@ class ArcadeHUD:
         banner_text: str, banner_sub: str, banner_col: tuple,
         callout_text: str,
         game_mode: str, ai_ctrl: AIFighterController,
-        show_ai_brain: bool, muted: bool, now: float
+        show_ai_brain: bool, muted: bool, now: float,
+        stage_name: str = "THE PIT",
     ):
         self._begin()
 
         margin = max(28.0, width * 0.035)
-        timer_w = 78.0
+        timer_w = 82.0
         bar_w = (width * 0.5) - margin - (timer_w * 0.5) - 18.0
         bar_h = 28.0
         top_y = 28.0
 
-        # Center Round Timer Box
+        # Center Round Timer Box + Active Stage Badge underneath
         tx = (width - timer_w) * 0.5
-        self._rect(tx - 3, top_y - 4, timer_w + 6, bar_h + 14, (0.08, 0.07, 0.12, 0.92))
-        self._border(tx - 3, top_y - 4, timer_w + 6, bar_h + 14, 3.0, (0.88, 0.68, 0.18, 1.0))
+        self._ornate_panel(tx - 3, top_y - 4, timer_w + 6, bar_h + 14, (0.92, 0.72, 0.20), active=True)
         t_str = f"{max(0, int(math.ceil(round_timer))):02d}"
         t_col = (1.0, 0.30, 0.25, 1.0) if round_timer < 11.0 else (1.0, 0.92, 0.55, 1.0)
         self._text_centered(width * 0.5, top_y + 3, t_str, 3.4, t_col)
+        self._text_centered(width * 0.5, top_y + bar_h + 15, stage_name, 1.25, (0.78, 0.84, 0.95, 0.90))
 
-        # Health Bars
         self._draw_health_bar(margin, top_y, bar_w, bar_h, p1, align_right=False, now=now)
         self._draw_health_bar(width - margin - bar_w, top_y, bar_w, bar_h, p2, align_right=True, now=now)
 
-        # Fighter Nameplates (tinted with each chosen ninja's signature color!)
         p1_label = f"{p1.name} (AI)" if game_mode == "SPECTATE" else p1.name
         if game_mode.startswith("AI_"):
             p2_label = f"{p2.name} [{ai_ctrl.difficulty} AI]"
@@ -225,7 +394,6 @@ class ArcadeHUD:
         self._text(margin + 2, top_y - 19, p1_label, 2.2, c1)
         self._text(width - margin - self.text_width(p2_label, 2.2) - 2, top_y - 19, p2_label, 2.2, c2)
 
-        # Round Win Medallions
         for i in range(2):
             gx1 = margin + i * 24.0
             self._rect(gx1, top_y + bar_h + 8, 16, 12, (*p1.armor_color, 1.0) if i < p1.wins else (0.16, 0.16, 0.22, 0.85))
@@ -235,13 +403,11 @@ class ArcadeHUD:
             self._rect(gx2, top_y + bar_h + 8, 16, 12, (*p2.armor_color, 1.0) if i < p2.wins else (0.16, 0.16, 0.22, 0.85))
             self._border(gx2, top_y + bar_h + 8, 16, 12, 2.0, (0.55, 0.70, 0.90, 1.0))
 
-        # Special / Signature / X-Ray Meters
         meter_w = bar_w * 0.62
         meter_y = top_y + bar_h + 10
         self._draw_meter_bar(margin + 56, meter_y, meter_w, 10.0, p1.meter, p1.armor_color, now, key_hint="T")
         self._draw_meter_bar(width - margin - 56 - meter_w, meter_y, meter_w, 10.0, p2.meter, p2.armor_color, now, key_hint="O" if game_mode == "PVP" else "")
 
-        # Combo & Signature Callout Popups ("GET OVER HERE!", "TELEKINETIC SLAM!")
         if p1.combo_count >= 2 and p1.combo_timer > 0.0:
             self._text(margin + 8, top_y + 68, f"{p1.combo_count} HIT COMBO!", 2.8, (1.0, 0.82, 0.18, 1.0))
         if p2.combo_count >= 2 and p2.combo_timer > 0.0:
@@ -251,14 +417,12 @@ class ArcadeHUD:
         if callout_text and not banner_text:
             self._text_centered(width * 0.5, top_y + 72, callout_text, 3.6, (1.0, 0.84, 0.20, 1.0))
 
-        # Center-Screen Arcade Announcements
         if banner_text:
             pulse = 1.0 + 0.06 * math.sin(now * 10.0)
             sc = 5.4 * pulse
             by = height * 0.24
             bw = self.text_width(banner_text, sc) + 56.0
-            self._rect((width - bw) * 0.5, by - 16, bw, sc * 7.0 + 32.0, (0.05, 0.03, 0.08, 0.72))
-            self._border((width - bw) * 0.5, by - 16, bw, sc * 7.0 + 32.0, 3.0, (*banner_col[:3], 0.9))
+            self._ornate_panel((width - bw) * 0.5, by - 16, bw, sc * 7.0 + 32.0, banner_col[:3], active=True, alpha=0.82)
             self._text_centered(width * 0.5, by, banner_text, sc, banner_col)
             if banner_sub:
                 self._text_centered(width * 0.5, by + sc * 7.0 + 24.0, banner_sub, 2.2, (0.95, 0.92, 0.82, 1.0))
@@ -267,9 +431,8 @@ class ArcadeHUD:
             self._draw_ai_brain_panel(width, height, ai_ctrl)
 
         snd_tag = "MUTED" if muted else "ON"
-        hint = f"[M] MENU  [F/G/R] HIT  [H] ORB  [E] SPEAR/POWER  [T] X-RAY  [0] AUDIO:{snd_tag}  [B] AI  [X] BOXES  [V] SHADER"
-        self._rect(0, height - 26, width, 26, (0.04, 0.04, 0.08, 0.78))
-        self._text_centered(width * 0.5, height - 18, hint, 1.38, (0.78, 0.80, 0.88, 0.95), shadow=False)
+        hint = f"[M] MENU  [F/G/R] HIT  [H] ORB  [E] SIGNATURE  [T] X-RAY  [0] AUDIO:{snd_tag}  [B] AI  [X] BOXES  [V] SHADER"
+        self._draw_footer_bar(width, height, hint)
 
         self._flush(width, height)
 
@@ -311,8 +474,7 @@ class ArcadeHUD:
     def _draw_ai_brain_panel(self, width: int, height: int, ai: AIFighterController):
         pw, ph = 290.0, 212.0
         px, py = width - pw - 20.0, height - ph - 38.0
-        self._rect(px, py, pw, ph, (0.05, 0.07, 0.13, 0.88))
-        self._border(px, py, pw, ph, 2.0, (0.25, 0.80, 1.0, 0.95))
+        self._ornate_panel(px, py, pw, ph, (0.25, 0.80, 1.0), active=True, alpha=0.88)
         self._text(px + 10, py + 8, f"NEURAL AI [{ai.difficulty}]", 1.7, (0.35, 0.92, 1.0, 1.0))
         self._text(px + 10, py + 24, ai.tactical_note, 1.45, (1.0, 0.84, 0.28, 1.0))
 
@@ -328,98 +490,134 @@ class ArcadeHUD:
             self._text(bx + bw + 6, ry + 2, f"{int(round(prob*100)):2d}%", 1.3, lbl_col, shadow=False)
 
     # ------------------------------------------------------------------
-    # 2. Interactive Mode & Difficulty Menu
+    # 2. Step 1: Mode & Difficulty Menu (Unified Tournament Style)
     # ------------------------------------------------------------------
     def draw_menu_overlay(self, width: int, height: int, selected_idx: int, has_active_match: bool, muted: bool, now: float, pad_status: str = ""):
         self._begin()
         self._menu_rects.clear()
-        self._rect(0, 0, width, height, (0.03, 0.03, 0.07, 0.68))
+        self._rect(0, 86, width, height - 114, (0.02, 0.02, 0.06, 0.55))
 
-        panel_w = min(680.0, width * 0.86)
-        panel_h = 468.0
-        px, py = (width - panel_w) * 0.5, (height - panel_h) * 0.5
-
-        self._rect_vgrad(px, py, panel_w, panel_h, (0.09, 0.07, 0.14, 0.94), (0.05, 0.04, 0.09, 0.96))
-        self._border(px, py, panel_w, panel_h, 4.0, (0.92, 0.72, 0.20, 1.0))
-        self._border(px + 6, py + 6, panel_w - 12, panel_h - 12, 1.5, (0.55, 0.32, 0.12, 0.9))
-
-        self._text_centered(width * 0.5, py + 22, "KOMBAT GL : THE PIT", 4.2, (1.0, 0.78, 0.16, 1.0))
-        sub = "STEP 1 : CHOOSE GAME MODE / AI DIFFICULTY"
+        sub = "SELECT TOURNAMENT MODE & AI DIFFICULTY"
         if pad_status:
-            sub += f"   [{pad_status}]"
-        self._text_centered(width * 0.5, py + 60, sub, 1.75, (0.45, 0.95, 0.65, 1.0) if pad_status else (0.85, 0.88, 0.96, 1.0))
+            sub += f"   |   {pad_status}"
+        self._draw_stepper_header(
+            width, step_idx=1, title="MORTAL KOMBAT GL",
+            subtitle=sub,
+            sub_col=(0.45, 0.96, 0.65, 1.0) if pad_status else (0.86, 0.88, 0.96, 1.0),
+        )
 
-        item_w, item_h = panel_w - 72.0, 50.0
-        start_y = py + 100.0
+        panel_w = min(690.0, width * 0.86)
+        panel_h = 376.0
+        px = (width - panel_w) * 0.5
+        py = max(112.0, (height - panel_h) * 0.5 + 22.0)
+        self._ornate_panel(px, py, panel_w, panel_h, (0.92, 0.72, 0.20), active=True, alpha=0.92)
+
+        item_w, item_h = panel_w - 56.0, 56.0
+        start_y = py + 24.0
         for idx, (_, title, desc) in enumerate(MENU_ITEMS):
-            ix, iy = px + 36.0, start_y + idx * 60.0
+            ix, iy = px + 28.0, start_y + idx * 66.0
             self._menu_rects.append((ix, iy, item_w, item_h))
 
             if idx == selected_idx:
                 pulse = 0.82 + 0.18 * math.sin(now * 8.0)
-                self._rect_vgrad(ix, iy, item_w, item_h, (0.42 * pulse, 0.16 * pulse, 0.06, 0.96), (0.24 * pulse, 0.08 * pulse, 0.04, 0.96))
+                self._rect_vgrad(ix, iy, item_w, item_h, (0.44 * pulse, 0.18 * pulse, 0.06, 0.96), (0.22 * pulse, 0.08 * pulse, 0.04, 0.96))
                 self._border(ix, iy, item_w, item_h, 2.5, (1.0, 0.82, 0.22, 1.0))
-                prefix, t_col = "> ", (1.0, 0.92, 0.35, 1.0)
+                self._diamond(ix + 16, iy + item_h * 0.5, 5.5, 5.5, (1.0, 0.88, 0.28, 1.0))
+                t_col = (1.0, 0.94, 0.42, 1.0)
             else:
-                self._rect(ix, iy, item_w, item_h, (0.11, 0.11, 0.18, 0.88))
-                self._border(ix, iy, item_w, item_h, 1.5, (0.30, 0.32, 0.44, 0.9))
-                prefix, t_col = "  ", (0.82, 0.85, 0.92, 1.0)
+                self._rect(ix, iy, item_w, item_h, (0.10, 0.11, 0.18, 0.86))
+                self._border(ix, iy, item_w, item_h, 1.2, (0.30, 0.33, 0.46, 0.85))
+                t_col = (0.84, 0.87, 0.94, 1.0)
 
-            self._text(ix + 14, iy + 9, prefix + title, 2.05, t_col)
-            self._text(ix + 34, iy + 30, desc, 1.35, (0.68, 0.74, 0.86, 0.95), shadow=False)
+            self._text(ix + 30, iy + 10, title, 2.0, t_col)
+            self._text(ix + 30, iy + 34, desc, 1.32, (0.68, 0.75, 0.88, 0.95), shadow=False)
 
-        snd_str = "MUTED" if muted else "ON"
-        foot = f"UP/DOWN OR MOUSE   -   ENTER/CLICK NEXT   -   [0] AUDIO: {snd_str}"
+        snd_str = "MUTED" if muted else "BALANCED"
+        foot = f"UP/DOWN OR MOUSE   |   ENTER/CROSS = NEXT   |   [0] BGM: {snd_str}"
         if has_active_match:
-            foot += "   -   [TAB] RESUME"
-        self._text_centered(width * 0.5, py + panel_h - 28, foot, 1.42, (0.95, 0.82, 0.38, 1.0))
+            foot += "   |   [TAB] RESUME MATCH"
+        self._draw_footer_bar(width, height, foot)
 
         self._flush(width, height)
 
     # ------------------------------------------------------------------
-    # 3. Interactive 4-Ninja Character Select Screen!
-    #    Leaves center window open so the live 3D Ninjas preview on the bridge!
+    # 3. Step 2: Redesigned Character Select (Side Dossiers + Ninja Mask Cards)
     # ------------------------------------------------------------------
+    def _draw_fighter_dossier(self, x: float, y: float, w: float, h: float, slot_label: str, info: dict, is_selecting: bool, now: float):
+        ac = info["armor"]
+        pwr, spd, arc, clan = NINJA_STATS.get(info["archetype"], (0.85, 0.85, 0.85, "OUTWORLD"))
+        self._ornate_panel(x, y, w, h, ac, active=is_selecting, alpha=0.88)
+
+        # Header Slot Tag + Ninja Portrait Emblem
+        tag_col = (1.0, 0.82, 0.20, 1.0) if slot_label == "PLAYER 1" else (0.35, 0.90, 1.0, 1.0)
+        self._rect(x + 12, y + 12, w - 24, 22, (ac[0] * 0.28, ac[1] * 0.28, ac[2] * 0.28, 0.9))
+        self._text(x + 18, y + 17, f"{slot_label}  |  {clan}", 1.38, tag_col, shadow=False)
+
+        self._draw_ninja_emblem(x + 14, y + 44, 62.0, info)
+        self._text(x + 86, y + 48, info["name"], 2.35, (*[min(1.0, c + 0.25) for c in ac], 1.0))
+        self._text(x + 86, y + 74, info["title"], 1.28, (0.86, 0.90, 0.96, 1.0), shadow=False)
+        status_txt = "SELECTING..." if is_selecting else "LOCKED IN!"
+        status_col = (1.0, 0.92, 0.42, 1.0) if is_selecting else (0.42, 0.98, 0.62, 1.0)
+        self._text(x + 86, y + 92, status_txt, 1.28, status_col, shadow=False)
+
+        # Combat Attribute Bars (POWER / SPEED / ARCANE)
+        for si, (sname, sval) in enumerate((("POWER", pwr), ("SPEED", spd), ("ARCANE", arc))):
+            sy = y + 120 + si * 24
+            self._text(x + 14, sy + 2, sname, 1.30, (0.80, 0.84, 0.92, 0.95), shadow=False)
+            bx, bw = x + 86, w - 102
+            self._rect(bx, sy + 1, bw, 11, (0.12, 0.14, 0.22, 0.92))
+            self._rect_vgrad(bx, sy + 1, bw * sval, 11, (*[min(1.0, c + 0.22) for c in ac], 1.0), (*ac, 0.95))
+            self._border(bx, sy + 1, bw, 11, 1.0, (0.45, 0.50, 0.65, 0.85))
+
+        # Special & Signature Move Callout Boxes
+        self._rect(x + 14, y + 198, w - 28, 1.5, (*ac, 0.55))
+        self._text(x + 14, y + 208, "SIGNATURE ARSENAL", 1.32, (0.96, 0.86, 0.48, 1.0), shadow=False)
+        parts = info["powers"].split("   ")
+        for li, ptxt in enumerate(parts):
+            by = y + 228 + li * 34
+            self._rect(x + 14, by, w - 28, 26, (0.08, 0.09, 0.15, 0.92))
+            self._border(x + 14, by, w - 28, 26, 1.2, (*ac, 0.7))
+            self._text(x + 22, by + 8, ptxt, 1.26, (0.94, 0.95, 0.98, 1.0), shadow=False)
+
     def draw_char_select_overlay(
         self, width: int, height: int,
         selecting_slot: int, p1_idx: int, p2_idx: int, now: float
     ):
-        """selecting_slot: 1 = choosing Player 1 Ninja, 2 = choosing Opponent Ninja."""
         self._begin()
         self._char_rects.clear()
 
-        # Top Title Header Banner
-        self._rect(0, 0, width, 88, (0.04, 0.03, 0.09, 0.86))
-        self._rect(0, 86, width, 3, (0.92, 0.72, 0.20, 1.0))
-        self._text_centered(width * 0.5, 16, "CHOOSE YOUR FIGHTER", 3.8, (1.0, 0.80, 0.18, 1.0))
-
         prompt = (
-            "PLAYER 1 : SELECT YOUR NINJA (LEFT/RIGHT + ENTER OR CLICK)"
+            "PLAYER 1 : CHOOSE YOUR WARRIOR (LEFT/RIGHT + ENTER OR CLICK)"
             if selecting_slot == 1
-            else "OPPONENT : SELECT RIVAL NINJA (LEFT/RIGHT + ENTER OR CLICK  |  BACKSPACE = BACK)"
+            else "OPPONENT : CHOOSE RIVAL WARRIOR (LEFT/RIGHT + ENTER  |  BACKSPACE = BACK)"
         )
         p_col = (1.0, 0.92, 0.45, 1.0) if selecting_slot == 1 else (0.45, 0.92, 1.0, 1.0)
-        self._text_centered(width * 0.5, 56, prompt, 1.75, p_col)
+        self._draw_stepper_header(width, step_idx=2, title="CHOOSE YOUR FIGHTER", subtitle=prompt, sub_col=p_col)
 
-        # Live P1 vs P2 Name Callouts above the 3D fighters on the bridge!
         r1 = NINJA_ROSTER[p1_idx]
         r2 = NINJA_ROSTER[p2_idx]
-        self._text_centered(width * 0.28, 112, f"P1 : {r1['name']}", 2.8, (*r1["armor"], 1.0))
-        self._text_centered(width * 0.28, 140, r1["title"], 1.5, (0.88, 0.90, 0.96, 1.0))
 
-        self._text_centered(width * 0.50, 122, "VS", 3.2, (1.0, 0.32, 0.22, 1.0))
+        # Left & Right Dossier Side Panels framing the live 3D Ninjas in the center!
+        dos_w = min(272.0, width * 0.225)
+        dos_h = 306.0
+        dos_y = 104.0
+        if width >= 960:
+            self._draw_fighter_dossier(20.0, dos_y, dos_w, dos_h, "PLAYER 1", r1, selecting_slot == 1, now)
+            self._draw_fighter_dossier(width - dos_w - 20.0, dos_y, dos_w, dos_h, "PLAYER 2", r2, selecting_slot == 2, now)
 
-        self._text_centered(width * 0.72, 112, f"P2 : {r2['name']}", 2.8, (*r2["armor"], 1.0))
-        self._text_centered(width * 0.72, 140, r2["title"], 1.5, (0.88, 0.90, 0.96, 1.0))
+        # Center Floating VS Medallion between the 3D Fighters
+        vcx, vcy = width * 0.5, 126.0
+        self._diamond(vcx, vcy, 28.0, 22.0, (0.75, 0.14, 0.12, 0.92))
+        self._diamond(vcx, vcy, 23.0, 17.0, (0.12, 0.06, 0.10, 0.96))
+        self._text_centered(vcx, vcy - 7, "VS", 2.2, (1.0, 0.84, 0.24, 1.0))
 
-        # Bottom Row of 4 Classic MK Ninja Cards!
-        total_w = min(width - 64.0, 1120.0)
-        gap = 16.0
+        # Bottom 4-Ninja Roster Cards
+        total_w = min(width - 48.0, 1140.0)
+        gap = 14.0
         card_w = (total_w - gap * 3.0) / 4.0
         card_h = 152.0
         start_x = (width - total_w) * 0.5
-        cy = height - card_h - 32.0
-
+        cy = height - card_h - 40.0
         active_idx = p1_idx if selecting_slot == 1 else p2_idx
 
         for idx, info in enumerate(NINJA_ROSTER):
@@ -428,38 +626,99 @@ class ArcadeHUD:
 
             ac = info["armor"]
             is_cur = (idx == active_idx)
-            pulse = 0.84 + 0.16 * math.sin(now * 9.0) if is_cur else 0.45
+            self._ornate_panel(cx, cy, card_w, card_h, ac, active=is_cur, alpha=0.93)
 
-            self._rect_vgrad(
-                cx, cy, card_w, card_h,
-                (ac[0] * 0.30 * pulse + 0.06, ac[1] * 0.30 * pulse + 0.06, ac[2] * 0.30 * pulse + 0.10, 0.94),
-                (0.05, 0.05, 0.09, 0.96),
-            )
+            # Stylized Ninja Mask Portrait inside each card!
+            self._draw_ninja_emblem(cx + 12, cy + 14, 54.0, info)
+            self._text(cx + 76, cy + 16, info["name"], 2.15, (*[min(1.0, c + 0.25) for c in ac], 1.0))
+            self._text(cx + 76, cy + 40, info["title"], 1.24, (0.86, 0.90, 0.96, 1.0), shadow=False)
+            _, _, _, clan = NINJA_STATS.get(info["archetype"], (0, 0, 0, ""))
+            self._text(cx + 76, cy + 56, f"CLAN: {clan}", 1.18, (0.95, 0.84, 0.48, 0.95), shadow=False)
 
-            # Color swatch emblem at top of card
-            self._rect(cx + 14, cy + 14, 24, 24, (*ac, 1.0))
-            self._border(cx + 14, cy + 14, 24, 24, 2.0, (1.0, 1.0, 1.0, 0.9))
-
-            self._text(cx + 48, cy + 15, info["name"], 2.3, (*[min(1.0, c + 0.25) for c in ac], 1.0))
-            self._text(cx + 14, cy + 48, info["title"], 1.45, (0.88, 0.90, 0.96, 1.0), shadow=False)
-
-            # Split powers across 2 clean lines
             parts = info["powers"].split("   ")
             for li, ptxt in enumerate(parts):
-                self._text(cx + 14, cy + 74 + li * 20, ptxt, 1.30, (0.95, 0.88, 0.62, 1.0), shadow=False)
+                self._text(cx + 12, cy + 78 + li * 17, ptxt, 1.18, (0.86, 0.90, 0.96, 0.95), shadow=False)
 
-            # P1 / P2 selection badges
             if idx == p1_idx:
-                self._rect(cx + 14, cy + card_h - 30, 44, 18, (1.0, 0.78, 0.14, 1.0))
-                self._text(cx + 21, cy + card_h - 26, "P1", 1.5, (0.06, 0.06, 0.10, 1.0), shadow=False)
+                self._rect(cx + 12, cy + card_h - 28, 52, 18, (1.0, 0.78, 0.14, 1.0))
+                self._text_centered(cx + 38, cy + card_h - 24, "P1", 1.45, (0.06, 0.06, 0.10, 1.0), shadow=False)
             if idx == p2_idx:
-                self._rect(cx + card_w - 58, cy + card_h - 30, 44, 18, (0.20, 0.82, 1.0, 1.0))
-                self._text(cx + card_w - 51, cy + card_h - 26, "P2", 1.5, (0.06, 0.06, 0.10, 1.0), shadow=False)
+                self._rect(cx + card_w - 64, cy + card_h - 28, 52, 18, (0.20, 0.82, 1.0, 1.0))
+                self._text_centered(cx + card_w - 38, cy + card_h - 24, "P2", 1.45, (0.06, 0.06, 0.10, 1.0), shadow=False)
 
-            border_thick = 3.5 if is_cur else 1.5
-            border_col = (*ac, 1.0) if is_cur else (0.35, 0.38, 0.50, 0.85)
-            self._border(cx, cy, card_w, card_h, border_thick, border_col)
+        self._draw_footer_bar(
+            width, height,
+            "LEFT/RIGHT OR HOVER = PREVIEW 3D FIGHTER   |   ENTER/CLICK = CONFIRM   |   BACKSPACE/CIRCLE = BACK"
+        )
+        self._flush(width, height)
 
+    # ------------------------------------------------------------------
+    # 4. Step 3: Matching 3-World Map Select (Live 3D Stage Showcase!)
+    # ------------------------------------------------------------------
+    def draw_map_select_overlay(
+        self, width: int, height: int,
+        stage_idx: int, p1_idx: int, p2_idx: int, now: float
+    ):
+        self._begin()
+        self._map_rects.clear()
+
+        cur_stage = STAGE_ROSTER[stage_idx]
+        self._draw_stepper_header(
+            width, step_idx=3, title="SELECT KOMBAT ARENA",
+            subtitle=f"LIVE 3D STAGE PREVIEW : {cur_stage['name']}  -  {cur_stage['subtitle']}",
+            sub_col=(*cur_stage["accent"], 1.0),
+        )
+
+        # Compact Top Matchup Pill (`P1 SCORPION  VS  P2 SUB-ZERO`) leaving center viewport wide open!
+        r1 = NINJA_ROSTER[p1_idx]
+        r2 = NINJA_ROSTER[p2_idx]
+        mw, mh = 460.0, 34.0
+        mx, my = (width - mw) * 0.5, 96.0
+        self._ornate_panel(mx, my, mw, mh, cur_stage["accent"], active=False, alpha=0.84)
+        self._text(mx + 16, my + 11, f"P1: {r1['name']}", 1.55, (*[min(1.0, c + 0.22) for c in r1["armor"]], 1.0))
+        self._text_centered(width * 0.5, my + 11, "VS", 1.65, (1.0, 0.82, 0.22, 1.0))
+        p2_str = f"P2: {r2['name']}"
+        self._text(mx + mw - self.text_width(p2_str, 1.55) - 16, my + 11, p2_str, 1.55, (*[min(1.0, c + 0.22) for c in r2["armor"]], 1.0))
+
+        # Bottom Row of 3 Matching Arena Showcase Cards!
+        total_w = min(width - 56.0, 1140.0)
+        gap = 18.0
+        card_w = (total_w - gap * 2.0) / 3.0
+        card_h = 178.0
+        start_x = (width - total_w) * 0.5
+        cy = height - card_h - 40.0
+
+        for idx, stg in enumerate(STAGE_ROSTER):
+            cx = start_x + idx * (card_w + gap)
+            self._map_rects.append((cx, cy, card_w, card_h))
+
+            acc = stg["accent"]
+            is_cur = (idx == stage_idx)
+            self._ornate_panel(cx, cy, card_w, card_h, acc, active=is_cur, alpha=0.93)
+
+            # Animated 2D Stage Diorama Banner inside top of card!
+            self._draw_stage_diorama(cx + 12, cy + 12, card_w - 24, 58.0, stg["key"], now)
+
+            t_col = (*[min(1.0, c + 0.22) for c in acc], 1.0)
+            self._text(cx + 14, cy + 78, stg["name"], 2.15, t_col)
+            self._text(cx + 14, cy + 101, stg["subtitle"], 1.28, (0.88, 0.91, 0.97, 1.0), shadow=False)
+
+            # Graphics showcase tag + Stage Hazard badge
+            gfx_short = stg["gfx_features"].split("  |  ")
+            self._text(cx + 14, cy + 121, f"{gfx_short[0]} | {gfx_short[1]}", 1.12, (0.76, 0.84, 0.94, 0.95), shadow=False)
+
+            self._rect(cx + 12, cy + card_h - 32, card_w - 24, 20, (acc[0] * 0.24, acc[1] * 0.24, acc[2] * 0.24, 0.95))
+            self._border(cx + 12, cy + card_h - 32, card_w - 24, 20, 1.0, (*acc, 0.8))
+            self._text_centered(cx + card_w * 0.5, cy + card_h - 26, stg["hazard"], 1.18, (*acc, 1.0), shadow=False)
+
+            if is_cur:
+                self._rect(cx + card_w - 78, cy + 16, 60, 18, (*acc, 1.0))
+                self._text_centered(cx + card_w - 48, cy + 20, "ACTIVE", 1.30, (0.05, 0.05, 0.09, 1.0), shadow=False)
+
+        self._draw_footer_bar(
+            width, height,
+            "LEFT/RIGHT OR HOVER = SWITCH LIVE 3D ARENA   |   [R] RANDOM MAP   |   ENTER/CLICK = START KOMBAT!   |   BACKSPACE = BACK"
+        )
         self._flush(width, height)
 
     def hit_test_menu(self, mx: float, my: float) -> int | None:
@@ -470,6 +729,12 @@ class ArcadeHUD:
 
     def hit_test_char(self, mx: float, my: float) -> int | None:
         for idx, (rx, ry, rw, rh) in enumerate(self._char_rects):
+            if rx <= mx <= rx + rw and ry <= my <= ry + rh:
+                return idx
+        return None
+
+    def hit_test_map(self, mx: float, my: float) -> int | None:
+        for idx, (rx, ry, rw, rh) in enumerate(self._map_rects):
             if rx <= mx <= rx + rw and ry <= my <= ry + rh:
                 return idx
         return None

@@ -1180,7 +1180,8 @@ class Fighter:
                 self.vx = self.facing * lunge
 
     def update(self, dt: float, opponent: "Fighter", fx: CombatFXSystem,
-               sfx_out: list[str] | None = None, callout_out: list[str] | None = None):
+               sfx_out: list[str] | None = None, callout_out: list[str] | None = None,
+               stage_key: str = "the_pit"):
         sfx_out = sfx_out if sfx_out is not None else []
         callout_out = callout_out if callout_out is not None else []
 
@@ -1312,17 +1313,29 @@ class Fighter:
                 self.state = "IDLE"
                 self.state_time = 0.0
 
-        # Gravity, Ground-Slam Bounce & Bridge Bounds
+        # Gravity, Ground-Slam Bounce & Stage-Specific Hazard Fatalities!
         if self.pit_falling:
             self.vy -= 25.0 * dt
             self.y += self.vy * dt
             self.x += self.vx * dt
-            if self.y <= PitArena.PIT_FLOOR_Y + 0.95:
-                self.y = PitArena.PIT_FLOOR_Y + 0.95
+            land_y = PitArena.PIT_FLOOR_Y + (0.25 if stage_key == "dead_pool" else 0.95)
+            if self.y <= land_y:
+                self.y = land_y
                 if abs(self.vy) > 2.0:
-                    sfx_out.append("hit_heavy")
-                    fx.spawn_burst(self.x, self.y + 0.3, 0.0, (0.85, 0.04, 0.06), count=36, speed=7.5, kind="blood")
-                    fx.spawn_shockwave(self.x, self.y + 0.05, 0.0, (0.95, 0.12, 0.12), max_scale=1.8, ground=True)
+                    if stage_key == "dead_pool":
+                        sfx_out.append("acid")
+                        self.poison_timer = 4.0
+                        fx.spawn_burst(self.x, self.y + 0.35, 0.0, (0.25, 1.0, 0.30), count=44, speed=8.5, gravity=16.0)
+                        fx.spawn_shockwave(self.x, self.y + 0.08, 0.0, (0.30, 1.0, 0.35), max_scale=2.4, duration=0.40, ground=True)
+                    elif stage_key == "frost_shrine":
+                        sfx_out.append("iceball")
+                        self.freeze_timer = 3.5
+                        fx.spawn_burst(self.x, self.y + 0.35, 0.0, (0.38, 0.94, 1.0), count=40, speed=8.0, gravity=15.0)
+                        fx.spawn_shockwave(self.x, self.y + 0.08, 0.0, (0.35, 0.92, 1.0), max_scale=2.1, duration=0.35, ground=True)
+                    else:
+                        sfx_out.append("hit_heavy")
+                        fx.spawn_burst(self.x, self.y + 0.3, 0.0, (0.85, 0.04, 0.06), count=36, speed=7.5, kind="blood")
+                        fx.spawn_shockwave(self.x, self.y + 0.05, 0.0, (0.95, 0.12, 0.12), max_scale=1.8, ground=True)
                 self.vy = 0.0
                 self.vx = 0.0
         else:
@@ -1375,6 +1388,22 @@ class Fighter:
                         self.limb_world_pos[t_key],
                         self.rim_color,
                     )
+
+        # Subtle cold-air frost breath vapor exhaled on Lin Kuei Frost Shrine!
+        if stage_key == "frost_shrine" and self.hp > 0.0 and math.sin(self.anim_clock * 3.6) > 0.86:
+            if fx.rng.random() < 0.22:
+                hp_pos = self.limb_world_pos["head"]
+                fx.particles.append({
+                    "x": float(hp_pos.x) + self.facing * 0.17,
+                    "y": float(hp_pos.y) - 0.05,
+                    "z": float(hp_pos.z) + float(fx.rng.uniform(-0.02, 0.02)),
+                    "vx": self.facing * float(fx.rng.uniform(0.35, 0.75)) + 0.35,
+                    "vy": float(fx.rng.uniform(0.18, 0.45)),
+                    "vz": float(fx.rng.uniform(-0.08, 0.08)),
+                    "color": (0.55, 0.68, 0.82),
+                    "life": 0.32, "max_life": 0.32, "gravity": -0.35, "size": 0.048,
+                    "kind": "spark",
+                })
 
     # ------------------------------------------------------------------
     # 3-Phase Kinetic Martial-Arts Pose Solver (Anticipation -> Snap -> Follow-Through)

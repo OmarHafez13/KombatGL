@@ -1,12 +1,12 @@
-"""arena.py - 3D Mortal Kombat "The Pit" Moonlit Temple Bridge Arena.
+"""arena.py - Multi-Arena 3D Mortal Kombat Stage Engine (OpenGL 3.3 Core).
 
-Graphics Features:
-  - Normal-Mapped 1024px Temple Flagstones & 512px Veined Obsidian-Marble Columns
-  - Stencil-Masked Real-Time Planar Reflections on Wet Stone Bridge Puddles (y = 0.0)
-  - Dynamic Multi-Layer Ambient-Occlusion Contact Shadows tracking Fighters & Feet
-  - Pre-Batched Static VAO Geometry (Spikes, Columns, Masonry) for 120+ FPS Rendering
-  - 4 Flickering Fire Braziers casting HDR Point Lights + 44 Rising Embers
-  - 6-Face Volumetric Moonlit Pit Cubemap Skybox
+Playable 3-Arena Showcase Roster (`STAGE_ROSTER`):
+  1. THE PIT               : Moonlit obsidian bridge, wet puddle reflections, chasm mist,
+                             distant storm lightning flashes, fire braziers & steel spike abyss.
+  2. THE DEAD POOL         : Subterranean dungeon foundry, churning HDR emerald acid vat (y=-2.15),
+                             rising 3D acid bubbles, pendulum-swinging iron chains/hooks & soul-fire.
+  3. LIN KUEI FROST SHRINE : Mirror glacier-ice reflections, crimson-gold Torii pagoda gate,
+                             translucent HDR crystal ice spires, cryo-flames & 3D blizzard snow!
 """
 import math
 
@@ -28,14 +28,52 @@ from glutils import (
     texture_path,
 )
 
+STAGE_ROSTER = [
+    {
+        "key": "the_pit",
+        "name": "THE PIT",
+        "subtitle": "MOONLIT TEMPLE BRIDGE",
+        "accent": (0.96, 0.74, 0.20),
+        "gfx_features": "WET PUDDLE REFLECTIONS  |  STORM LIGHTNING  |  CHASM MIST",
+        "hazard": "FATALITY : STEEL SPIKE ABYSS",
+        "finisher_banner": "PIT FATALITY!",
+        "floor_y": -8.0,
+        "deck_alpha": 0.79,
+    },
+    {
+        "key": "dead_pool",
+        "name": "THE DEAD POOL",
+        "subtitle": "TOXIC CHAMBER OF SOULS",
+        "accent": (0.24, 0.96, 0.34),
+        "gfx_features": "BOILING HDR ACID VAT  |  SWINGING 3D HOOKS  |  ACID BUBBLES",
+        "hazard": "FATALITY : CORROSIVE ACID VAT",
+        "finisher_banner": "ACID BATH FATALITY!",
+        "floor_y": -1.15,
+        "deck_alpha": 0.83,
+    },
+    {
+        "key": "frost_shrine",
+        "name": "LIN KUEI SHRINE",
+        "subtitle": "FROZEN AURORA SANCTUARY",
+        "accent": (0.28, 0.88, 1.00),
+        "gfx_features": "MIRROR GLACIER ICE  |  CRYSTAL SPIRES  |  3D BLIZZARD SNOW",
+        "hazard": "FATALITY : CRYO-CRYSTAL RAVINE",
+        "finisher_banner": "CRYO SHATTER FATALITY!",
+        "floor_y": -6.8,
+        "deck_alpha": 0.69,
+    },
+]
+
+STAGE_BY_KEY = {s["key"]: s for s in STAGE_ROSTER}
+
 
 class PitArena:
-    """Encapsulates all 3D geometry, normal-mapped materials, planar reflections, and lights for 'The Pit'."""
+    """Multi-World 3D Mortal Kombat Stage Renderer with Normal Maps, Planar Reflections & Weather."""
 
     STAGE_LEFT = -7.2
     STAGE_RIGHT = 7.2
     GROUND_Y = 0.0
-    PIT_FLOOR_Y = -8.0
+    PIT_FLOOR_Y = -8.0  # Updated dynamically per active stage so Pit Fatalities match each hazard!
 
     BRAZIER_POSITIONS = [
         glm.vec3(-6.8, 1.95, -1.85),
@@ -44,105 +82,278 @@ class PitArena:
         glm.vec3( 6.8, 1.95, -1.85),
     ]
 
-    def __init__(self):
+    def __init__(self, initial_stage: str = "the_pit"):
         self.cube = make_cube_mesh()
         self.bevel_box = make_bevel_box_mesh(bevel=0.08, subdiv=4)
         self.cylinder = make_cylinder_mesh(segments=24)
         self.cone = make_cone_mesh(segments=16)
         self.sphere = make_sphere_mesh(rings=14, sectors=20)
         self.disc = make_ring_mesh(inner_r=0.0, outer_r=0.5, segments=24)
+        self.ring = make_ring_mesh(inner_r=0.35, outer_r=0.5, segments=28)
         self.sky_vao = make_skybox_vao()
 
-        # Diffuse + Specular + Tangent-Space Normal Maps
+        # Shared & Stage-Specific Diffuse / Specular / Tangent-Space Normal Maps
         self.stone_diff = load_texture(texture_path("pit_stone_diffuse.png"))
         self.stone_spec = load_texture(texture_path("pit_stone_specular.png"))
         self.stone_norm = load_texture(texture_path("pit_stone_normal.png"))
+
         self.pillar_diff = load_texture(texture_path("pillar_diffuse.png"))
         self.pillar_spec = load_texture(texture_path("pillar_specular.png"))
         self.pillar_norm = load_texture(texture_path("pillar_normal.png"))
+
+        self.dp_diff = load_texture(texture_path("deadpool_stone_diffuse.png"))
+        self.dp_spec = load_texture(texture_path("deadpool_stone_specular.png"))
+        self.dp_norm = load_texture(texture_path("deadpool_stone_normal.png"))
+
+        self.ice_diff = load_texture(texture_path("glacier_ice_diffuse.png"))
+        self.ice_spec = load_texture(texture_path("glacier_ice_specular.png"))
+        self.ice_norm = load_texture(texture_path("glacier_ice_normal.png"))
+
         self.metal_diff = load_texture(texture_path("dark_metal_diffuse.png"))
         self.metal_spec = load_texture(texture_path("dark_metal_specular.png"))
 
-        self.sky_cubemap = load_cubemap([
-            texture_path("sky_px.png"),
-            texture_path("sky_nx.png"),
-            texture_path("sky_py.png"),
-            texture_path("sky_ny.png"),
-            texture_path("sky_pz.png"),
-            texture_path("sky_nz.png"),
-        ])
+        # 3 Distinct 6-Face Skybox Cubemaps
+        self.cubemaps = {
+            "the_pit": load_cubemap([texture_path(f"sky_{f}.png") for f in ("px", "nx", "py", "ny", "pz", "nz")]),
+            "dead_pool": load_cubemap([texture_path(f"sky_dp_{f}.png") for f in ("px", "nx", "py", "ny", "pz", "nz")]),
+            "frost_shrine": load_cubemap([texture_path(f"sky_frost_{f}.png") for f in ("px", "nx", "py", "ny", "pz", "nz")]),
+        }
 
-        # Pre-batch static arena geometry into 4 merged VAOs for ultra-fast rendering!
-        self._build_static_batches()
+        self._build_all_stage_batches()
 
         rng = np.random.default_rng(99)
-        self.embers = []
-        for i in range(36):
-            b_idx = i % len(self.BRAZIER_POSITIONS)
-            origin = self.BRAZIER_POSITIONS[b_idx]
-            self.embers.append({
-                "origin": origin,
+        # Brazier rising embers / sparks
+        self.embers = [
+            {
+                "origin": self.BRAZIER_POSITIONS[i % 4],
                 "phase": float(rng.uniform(0.0, 10.0)),
                 "speed": float(rng.uniform(0.65, 1.45)),
                 "drift_x": float(rng.uniform(-0.38, 0.38)),
                 "drift_z": float(rng.uniform(-0.28, 0.28)),
-            })
+            }
+            for i in range(36)
+        ]
 
-    def _build_static_batches(self):
-        def trs(pos, scale):
-            return glm.scale(glm.translate(glm.mat4(1.0), glm.vec3(*pos)), glm.vec3(*scale))
+        # Dead Pool buoyant 3D acid bubbles
+        self.acid_bubbles = [
+            {
+                "x": float(rng.uniform(-9.2, 9.2)),
+                "z": float(rng.uniform(-4.8, 3.2)),
+                "phase": float(rng.uniform(0.0, 8.0)),
+                "speed": float(rng.uniform(0.55, 1.15)),
+                "max_r": float(rng.uniform(0.14, 0.34)),
+            }
+            for _ in range(30)
+        ]
 
-        # 1. Carved stone curbs, piers, corbels, plinths, capitals & pagoda lintels
-        stone_parts = [
+        # Lin Kuei Frost Shrine 3D wind-driven blizzard snowflakes
+        self.snowflakes = [
+            {
+                "x0": float(rng.uniform(-11.0, 11.0)),
+                "y0": float(rng.uniform(0.2, 6.8)),
+                "z0": float(rng.uniform(-4.8, 3.6)),
+                "speed_y": float(rng.uniform(0.9, 2.1)),
+                "wind_x": float(rng.uniform(1.4, 2.8)),
+                "phase": float(rng.uniform(0.0, 6.28)),
+                "size": float(rng.uniform(0.026, 0.055)),
+            }
+            for _ in range(96)
+        ]
+
+        self.stage_key = "the_pit"
+        self.set_stage(initial_stage)
+
+    def set_stage(self, stage_key: str):
+        info = STAGE_BY_KEY.get(stage_key, STAGE_ROSTER[0])
+        self.stage_key = info["key"]
+        self.stage_info = info
+        PitArena.PIT_FLOOR_Y = info["floor_y"]
+
+    @staticmethod
+    def _trs(pos, scale, rot_x=0.0, rot_y=0.0, rot_z=0.0):
+        m = glm.translate(glm.mat4(1.0), glm.vec3(*pos))
+        if rot_y != 0.0:
+            m = glm.rotate(m, math.radians(rot_y), glm.vec3(0.0, 1.0, 0.0))
+        if rot_x != 0.0:
+            m = glm.rotate(m, math.radians(rot_x), glm.vec3(1.0, 0.0, 0.0))
+        if rot_z != 0.0:
+            m = glm.rotate(m, math.radians(rot_z), glm.vec3(0.0, 0.0, 1.0))
+        return glm.scale(m, glm.vec3(*scale))
+
+    def _build_all_stage_batches(self):
+        trs = self._trs
+        self.batches = {}
+
+        # =================================================================
+        # WORLD 1 BATCHES: THE PIT
+        # =================================================================
+        pit_stone = [
             (self.bevel_box, trs((0.0, 0.06, -1.92), (19.5, 0.16, 0.36))),
             (self.bevel_box, trs((0.0, 0.04,  1.94), (19.5, 0.11, 0.26))),
         ]
         for bx in np.linspace(-8.5, 8.5, 9):
-            stone_parts.append((self.bevel_box, trs((float(bx), 0.17, -1.94), (0.42, 0.14, 0.42))))
+            pit_stone.append((self.bevel_box, trs((float(bx), 0.17, -1.94), (0.42, 0.14, 0.42))))
         for px in (-6.5, 0.0, 6.5):
-            stone_parts.append((self.cube, trs((px, -4.4, 0.0), (2.3, 7.8, 3.3))))
-            stone_parts.append((self.bevel_box, trs((px, -0.85, 0.0), (3.4, 0.65, 3.6))))
-            stone_parts.append((self.bevel_box, trs((px, -1.45, 0.0), (2.8, 0.55, 3.45))))
+            pit_stone.append((self.cube, trs((px, -4.4, 0.0), (2.3, 7.8, 3.3))))
+            pit_stone.append((self.bevel_box, trs((px, -0.85, 0.0), (3.4, 0.65, 3.6))))
+            pit_stone.append((self.bevel_box, trs((px, -1.45, 0.0), (2.8, 0.55, 3.45))))
         for px in (-8.2, -4.3, 4.3, 8.2):
-            stone_parts.append((self.bevel_box, trs((px, 0.35, -2.35), (1.08, 0.70, 1.08))))
-            stone_parts.append((self.bevel_box, trs((px, 5.0, -2.35), (1.18, 0.44, 1.18))))
+            pit_stone.append((self.bevel_box, trs((px, 0.35, -2.35), (1.08, 0.70, 1.08))))
+            pit_stone.append((self.bevel_box, trs((px, 5.0, -2.35), (1.18, 0.44, 1.18))))
         for side_x in (-6.25, 6.25):
-            stone_parts.append((self.bevel_box, trs((side_x, 5.42, -2.35), (5.2, 0.48, 0.95))))
-            stone_parts.append((self.bevel_box, trs((side_x, 5.80, -2.35), (5.7, 0.28, 1.28))))
-            stone_parts.append((self.bevel_box, trs((side_x, 6.08, -2.35), (4.6, 0.24, 0.92))))
-        self.stone_batch = merge_transformed_meshes(stone_parts)
+            pit_stone.append((self.bevel_box, trs((side_x, 5.42, -2.35), (5.2, 0.48, 0.95))))
+            pit_stone.append((self.bevel_box, trs((side_x, 5.80, -2.35), (5.7, 0.28, 1.28))))
+            pit_stone.append((self.bevel_box, trs((side_x, 6.08, -2.35), (4.6, 0.24, 0.92))))
 
-        # 2. Fluted marble columns + brazier pedestals + distant monoliths
-        pillar_parts = []
-        refl_pillar_parts = []
+        pit_pillars, pit_refl = [], []
         for px in (-8.2, -4.3, 4.3, 8.2):
-            m_col = trs((px, 2.75, -2.35), (0.72, 4.2, 0.72))
-            pillar_parts.append((self.cylinder, m_col))
-            refl_pillar_parts.append((self.cylinder, m_col))
+            mc = trs((px, 2.75, -2.35), (0.72, 4.2, 0.72))
+            pit_pillars.append((self.cylinder, mc))
+            pit_refl.append((self.cylinder, mc))
         for bpos in self.BRAZIER_POSITIONS:
-            pillar_parts.append((self.cylinder, trs((bpos.x, 0.82, bpos.z), (0.36, 1.55, 0.36))))
+            pit_pillars.append((self.cylinder, trs((bpos.x, 0.82, bpos.z), (0.36, 1.55, 0.36))))
         for dx, dz in ((-11.5, -8.5), (11.5, -8.5), (-15.5, -13.0), (15.5, -13.0)):
-            pillar_parts.append((self.cylinder, trs((dx, 0.5, dz), (1.4, 13.0, 1.4))))
-        self.pillar_batch = merge_transformed_meshes(pillar_parts)
-        self.refl_pillar_batch = merge_transformed_meshes(refl_pillar_parts)
+            pit_pillars.append((self.cylinder, trs((dx, 0.5, dz), (1.4, 13.0, 1.4))))
 
-        # 3. Iron brazier bowls, cages, hanging chains & all 68 Pit steel spikes!
-        metal_parts = []
-        for cx in (-3.25, 3.25):
-            metal_parts.append((self.cylinder, trs((cx, -2.6, 1.55), (0.09, 4.2, 0.09))))
-            metal_parts.append((self.cylinder, trs((cx, -2.6, -1.55), (0.09, 4.2, 0.09))))
+        brazier_cages = []
         for bpos in self.BRAZIER_POSITIONS:
-            metal_parts.append((self.cylinder, trs((bpos.x, 1.72, bpos.z), (0.74, 0.30, 0.74))))
+            brazier_cages.append((self.cylinder, trs((bpos.x, 1.72, bpos.z), (0.74, 0.30, 0.74))))
             for ang_c in (0.0, 1.57, 3.14, 4.71):
-                rx = bpos.x + 0.34 * math.cos(ang_c)
-                rz = bpos.z + 0.34 * math.sin(ang_c)
-                metal_parts.append((self.bevel_box, trs((rx, 1.94, rz), (0.055, 0.24, 0.055))))
+                rx, rz = bpos.x + 0.34 * math.cos(ang_c), bpos.z + 0.34 * math.sin(ang_c)
+                brazier_cages.append((self.bevel_box, trs((rx, 1.94, rz), (0.055, 0.24, 0.055))))
+
+        pit_metal = list(brazier_cages)
+        for cx in (-3.25, 3.25):
+            pit_metal.append((self.cylinder, trs((cx, -2.6, 1.55), (0.09, 4.2, 0.09))))
+            pit_metal.append((self.cylinder, trs((cx, -2.6, -1.55), (0.09, 4.2, 0.09))))
         for sx in np.linspace(-10.0, 10.0, 17):
             if any(abs(sx - p) < 1.1 for p in (-6.5, 0.0, 6.5)):
                 continue
             for sz in (-2.6, -0.9, 0.9, 2.6):
-                metal_parts.append((self.cone, trs((float(sx), self.PIT_FLOOR_Y + 0.85, sz), (0.32, 1.75, 0.32))))
-        self.metal_batch = merge_transformed_meshes(metal_parts)
+                pit_metal.append((self.cone, trs((float(sx), -8.0 + 0.85, sz), (0.32, 1.75, 0.32))))
+
+        self.batches["the_pit"] = {
+            "stone": merge_transformed_meshes(pit_stone),
+            "pillar": merge_transformed_meshes(pit_pillars),
+            "refl": merge_transformed_meshes(pit_refl),
+            "metal": merge_transformed_meshes(pit_metal),
+        }
+
+        # =================================================================
+        # WORLD 2 BATCHES: THE DEAD POOL (Dungeon Arches, Chains & Vat Walls)
+        # =================================================================
+        dp_stone = [
+            (self.bevel_box, trs((0.0, 0.07, -1.92), (19.5, 0.18, 0.40))),
+            (self.bevel_box, trs((0.0, 0.05,  1.94), (19.5, 0.12, 0.28))),
+            # Back dungeon catwalk & acid vat retaining wall
+            (self.cube, trs((0.0, -1.6, -5.8), (28.0, 2.4, 1.2))),
+        ]
+        for px in (-6.0, 0.0, 6.0):
+            dp_stone.append((self.bevel_box, trs((px, -1.35, 0.0), (2.2, 2.5, 3.5))))
+        # Heavy Fortress Dungeon Pillars & Overhead Vaulted Beam Arches
+        dp_pillars, dp_refl = [], []
+        for px in (-7.8, -3.6, 3.6, 7.8):
+            dp_stone.append((self.bevel_box, trs((px, 0.40, -2.55), (1.25, 0.80, 1.25))))
+            mc = trs((px, 2.45, -2.55), (0.88, 3.8, 0.88))
+            dp_pillars.append((self.bevel_box, mc))
+            dp_refl.append((self.bevel_box, mc))
+            dp_stone.append((self.bevel_box, trs((px, 4.42, -2.55), (1.38, 0.44, 1.38))))
+        # Continuous dungeon ceiling architrave beam (supports hanging meat hooks!)
+        dp_stone.append((self.bevel_box, trs((0.0, 4.82, -2.55), (18.5, 0.50, 1.15))))
+        for arch_x in (-5.7, 0.0, 5.7):
+            dp_stone.append((self.bevel_box, trs((arch_x, 4.42, -2.55), (2.4, 0.38, 0.95))))
+        for bpos in self.BRAZIER_POSITIONS:
+            dp_pillars.append((self.cylinder, trs((bpos.x, 0.82, bpos.z), (0.38, 1.55, 0.38))))
+
+        dp_metal = list(brazier_cages)
+        # Iron hazard bollards & grate teeth along bridge edge
+        for gx in np.linspace(-8.0, 8.0, 11):
+            dp_metal.append((self.bevel_box, trs((float(gx), 0.20, -1.92), (0.18, 0.24, 0.44))))
+            dp_metal.append((self.cone, trs((float(gx), 0.38, -1.92), (0.14, 0.16, 0.14))))
+
+        # Reusable single swinging dungeon chain + curved meat-hook VAO!
+        hook_parts = [
+            (self.cylinder, trs((0.0, -1.15, 0.0), (0.075, 2.30, 0.075))),
+            (self.bevel_box, trs((0.0, -2.32, 0.0), (0.16, 0.14, 0.16))),
+            (self.cone, trs((0.09, -2.52, 0.0), (0.09, 0.36, 0.09), rot_z=145.0)),
+            (self.cone, trs((-0.09, -2.52, 0.0), (0.09, 0.36, 0.09), rot_z=-145.0)),
+        ]
+
+        self.batches["dead_pool"] = {
+            "stone": merge_transformed_meshes(dp_stone),
+            "pillar": merge_transformed_meshes(dp_pillars),
+            "refl": merge_transformed_meshes(dp_refl),
+            "metal": merge_transformed_meshes(dp_metal),
+            "hook": merge_transformed_meshes(hook_parts),
+        }
+
+        # =================================================================
+        # WORLD 3 BATCHES: LIN KUEI FROST SHRINE (Torii Gate & Ice Spires)
+        # =================================================================
+        fr_stone = [
+            (self.bevel_box, trs((0.0, 0.06, -1.90), (19.5, 0.15, 0.34))),
+            (self.bevel_box, trs((0.0, 0.04,  1.92), (19.5, 0.10, 0.24))),
+        ]
+        for bx in np.linspace(-8.4, 8.4, 9):
+            fr_stone.append((self.bevel_box, trs((float(bx), 0.20, -1.90), (0.32, 0.22, 0.36))))
+        for px in (-6.2, 0.0, 6.2):
+            fr_stone.append((self.bevel_box, trs((px, -3.6, 0.0), (2.1, 6.8, 3.2))))
+        for bpos in self.BRAZIER_POSITIONS:
+            fr_stone.append((self.cylinder, trs((bpos.x, 0.82, bpos.z), (0.34, 1.55, 0.34))))
+
+        # Grand Crimson-Lacquer Lin Kuei Torii Pagoda Gate framing the Aurora!
+        torii_red = []
+        for tx in (-3.65, 3.65):
+            torii_red.append((self.cylinder, trs((tx, 1.95, -2.95), (0.54, 3.85, 0.54))))
+            torii_red.append((self.bevel_box, trs((tx, 0.26, -2.95), (0.84, 0.52, 0.84))))
+        # Lower Nuki crossbeam + central plaque + sweeping curved Kasagi Pagoda Roof!
+        torii_red.append((self.bevel_box, trs((0.0, 2.95, -2.95), (8.9, 0.30, 0.46))))
+        torii_red.append((self.bevel_box, trs((0.0, 3.72, -2.95), (10.2, 0.38, 0.88))))
+        torii_red.append((self.bevel_box, trs((-5.25, 3.90, -2.95), (1.55, 0.30, 0.92), rot_z=15.0)))
+        torii_red.append((self.bevel_box, trs(( 5.25, 3.90, -2.95), (1.55, 0.30, 0.92), rot_z=-15.0)))
+        torii_red.append((self.bevel_box, trs((0.0, 3.34, -2.95), (0.62, 0.68, 0.44))))
+
+        # Translucent Crystalline Ice Spires & Ravine Cryo-Spikes!
+        ice_crystals = []
+        spire_specs = [
+            (-8.6, 1.8, -2.4, 1.15, 4.2, -12.0),
+            (-7.3, 1.1, -2.8, 0.78, 2.8,  8.0),
+            ( 8.6, 1.8, -2.4, 1.15, 4.2,  12.0),
+            ( 7.3, 1.1, -2.8, 0.78, 2.8, -8.0),
+            (-5.1, 0.95, -2.35, 0.62, 2.45, -15.0),
+            ( 5.1, 0.95, -2.35, 0.62, 2.45,  15.0),
+            (-1.6, 0.60, -2.30, 0.44, 1.55, -10.0),
+            ( 1.6, 0.60, -2.30, 0.44, 1.55,  10.0),
+        ]
+        for sx, sy, sz, sr, sh, sang in spire_specs:
+            ice_crystals.append((self.cone, trs((sx, sy, sz), (sr, sh, sr), rot_z=sang)))
+        # Deadly Ravine Cryo-Spikes below
+        for sx in np.linspace(-9.5, 9.5, 15):
+            if any(abs(sx - p) < 1.1 for p in (-6.2, 0.0, 6.2)):
+                continue
+            for sz in (-2.2, 0.0, 2.2):
+                ice_crystals.append((self.cone, trs((float(sx), -6.8 + 1.1, sz), (0.48, 2.4, 0.48))))
+
+        self.batches["frost_shrine"] = {
+            "stone": merge_transformed_meshes(fr_stone),
+            "torii": merge_transformed_meshes(torii_red),
+            "crystals": merge_transformed_meshes(ice_crystals),
+            "metal": merge_transformed_meshes(brazier_cages),
+        }
+
+    def _deck_textures(self):
+        if self.stage_key == "dead_pool":
+            return self.dp_diff, self.dp_spec, self.dp_norm
+        if self.stage_key == "frost_shrine":
+            return self.ice_diff, self.ice_spec, self.ice_norm
+        return self.stone_diff, self.stone_spec, self.stone_norm
+
+    def _flame_colors(self):
+        if self.stage_key == "dead_pool":
+            return (0.28, 1.65, 0.35), (0.75, 1.95, 0.55), (0.22, 0.98, 0.32)
+        if self.stage_key == "frost_shrine":
+            return (0.18, 0.95, 1.75), (0.75, 1.65, 2.05), (0.28, 0.85, 1.00)
+        return (1.55, 0.56, 0.08), (1.85, 1.45, 0.52), (1.00, 0.54, 0.14)
 
     def _bind_material(
         self, shader, diff_tex, spec_tex, norm_tex=None, norm_str=1.0,
@@ -180,33 +391,59 @@ class PitArena:
         shader.set_mat4("model", m)
         self.cube.draw()
 
+    def _lightning_intensity(self, time_sec: float) -> float:
+        if self.stage_key != "the_pit":
+            return 0.0
+        # Brief double-flash storm lightning every ~9.5 seconds in The Pit!
+        cyc = time_sec % 9.5
+        if 8.60 < cyc < 8.70 or 8.78 < cyc < 8.92:
+            return 0.85
+        return 0.0
+
     def setup_lights(self, shader, time_sec, extra_lights=None, finish_him=False):
         shader.use()
+        bolt = self._lightning_intensity(time_sec)
+
         if finish_him:
             shader.set_vec3("dirLight.direction", 0.0, -0.48, 0.88)
             shader.set_vec3("dirLight.ambient", 0.22, 0.09, 0.11)
             shader.set_vec3("dirLight.diffuse", 0.58, 0.22, 0.25)
             shader.set_vec3("dirLight.specular", 0.85, 0.35, 0.35)
             shader.set_vec3("fogColor", 0.10, 0.02, 0.03)
-        else:
+            shader.set_float("fogDensity", 0.022)
+        elif self.stage_key == "dead_pool":
+            shader.set_vec3("dirLight.direction", 0.15, -0.62, 0.77)
+            shader.set_vec3("dirLight.ambient", 0.13, 0.22, 0.14)
+            shader.set_vec3("dirLight.diffuse", 0.30, 0.52, 0.32)
+            shader.set_vec3("dirLight.specular", 0.48, 0.88, 0.52)
+            shader.set_vec3("fogColor", 0.03, 0.10, 0.04)
+            shader.set_float("fogDensity", 0.025)
+        elif self.stage_key == "frost_shrine":
+            shader.set_vec3("dirLight.direction", -0.18, -0.52, 0.83)
+            shader.set_vec3("dirLight.ambient", 0.20, 0.26, 0.36)
+            shader.set_vec3("dirLight.diffuse", 0.48, 0.64, 0.85)
+            shader.set_vec3("dirLight.specular", 0.85, 0.98, 1.18)
+            shader.set_vec3("fogColor", 0.05, 0.11, 0.19)
+            shader.set_float("fogDensity", 0.020)
+        else:  # the_pit
             shader.set_vec3("dirLight.direction", 0.0, -0.48, 0.88)
-            shader.set_vec3("dirLight.ambient", 0.17, 0.20, 0.30)
-            shader.set_vec3("dirLight.diffuse", 0.45, 0.52, 0.74)
-            shader.set_vec3("dirLight.specular", 0.75, 0.85, 1.08)
-            shader.set_vec3("fogColor", 0.04, 0.04, 0.09)
+            shader.set_vec3("dirLight.ambient", 0.17 + 0.15 * bolt, 0.20 + 0.18 * bolt, 0.30 + 0.28 * bolt)
+            shader.set_vec3("dirLight.diffuse", 0.45 + 0.55 * bolt, 0.52 + 0.62 * bolt, 0.74 + 0.85 * bolt)
+            shader.set_vec3("dirLight.specular", 0.75 + 0.70 * bolt, 0.85 + 0.75 * bolt, 1.08 + 0.90 * bolt)
+            shader.set_vec3("fogColor", 0.04 + 0.08 * bolt, 0.04 + 0.09 * bolt, 0.09 + 0.16 * bolt)
+            shader.set_float("fogDensity", 0.022)
 
-        shader.set_float("fogDensity", 0.022)
-
+        _, _, l_col = self._flame_colors()
         lights = []
         for idx, bpos in enumerate(self.BRAZIER_POSITIONS):
             flicker = (
-                1.35
+                1.32
                 + 0.24 * math.sin(time_sec * 9.5 + idx * 1.7)
                 + 0.14 * math.cos(time_sec * 17.3 + idx * 2.9)
             )
             lights.append({
                 "pos": (bpos.x, bpos.y + 0.35, bpos.z + 0.25),
-                "color": (1.0, 0.54, 0.14),
+                "color": l_col,
                 "intensity": flicker,
                 "linear": 0.15,
                 "quadratic": 0.060,
@@ -234,37 +471,74 @@ class PitArena:
 
     def draw_reflected_props(self, phong_shader, time_sec):
         phong_shader.use()
-        self._bind_material(
-            phong_shader, self.pillar_diff, self.pillar_spec, None, 0.0,
-            base=(1.0, 1.0, 1.0), spec_str=1.2, shininess=48.0, uv=(1.0, 2.5)
-        )
-        phong_shader.set_mat4("model", glm.mat4(1.0))
-        self.refl_pillar_batch.draw()
+        ident = glm.mat4(1.0)
+        b = self.batches[self.stage_key]
+        if self.stage_key == "frost_shrine":
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.72, 0.12, 0.12), spec_str=1.3, shininess=52.0
+            )
+            phong_shader.set_mat4("model", ident)
+            b["torii"].draw()
+        else:
+            p_tex = self.dp_diff if self.stage_key == "dead_pool" else self.pillar_diff
+            p_spc = self.dp_spec if self.stage_key == "dead_pool" else self.pillar_spec
+            self._bind_material(
+                phong_shader, p_tex, p_spc, None, 0.0,
+                base=(1.0, 1.0, 1.0), spec_str=1.2, shininess=48.0, uv=(1.0, 2.5)
+            )
+            phong_shader.set_mat4("model", ident)
+            b["refl"].draw()
 
+        self._draw_brazier_flames(phong_shader, time_sec)
+        phong_shader.set_vec3("emissiveColor", 0.0, 0.0, 0.0)
+
+    def _draw_brazier_flames(self, phong_shader, time_sec: float):
+        """Multi-layered turbulent 3D HDR fire plumes (coal bed + hot core + 3 flickering tongues)."""
+        ident = glm.mat4(1.0)
+        outer_em, core_em, _ = self._flame_colors()
         self._bind_material(
             phong_shader, None, None, use_tex=False, use_spec=False,
-            base=(0.1, 0.02, 0.0), spec_str=0.0, emissive=(1.35, 0.55, 0.08), rim_str=0.0
+            base=(0.05, 0.04, 0.04), spec_str=0.0, emissive=outer_em, rim_str=0.0
         )
         for idx, bpos in enumerate(self.BRAZIER_POSITIONS):
-            sway_x = 0.06 * math.sin(time_sec * 8.0 + idx * 2.1)
-            stretch = 0.78 + 0.18 * math.sin(time_sec * 13.0 + idx * 1.4)
-            m = glm.scale(glm.translate(glm.mat4(1.0), glm.vec3(bpos.x + sway_x, 2.15, bpos.z)), glm.vec3(0.50, stretch, 0.50))
-            phong_shader.set_mat4("model", m)
-            self.cone.draw()
-        phong_shader.set_vec3("emissiveColor", 0.0, 0.0, 0.0)
+            ph = idx * 1.9
+            sway_x = 0.045 * math.sin(time_sec * 8.5 + ph)
+            # Glowing ember bed + bright teardrop inner core
+            phong_shader.set_vec3("emissiveColor", *core_em)
+            m_core = glm.scale(
+                glm.translate(ident, glm.vec3(bpos.x + sway_x * 0.4, 1.98, bpos.z)),
+                glm.vec3(0.32, 0.42 + 0.06 * math.sin(time_sec * 15.0 + ph), 0.32),
+            )
+            phong_shader.set_mat4("model", m_core)
+            self.sphere.draw()
+
+            # 3 swirling outer flame tongues at offset angles so fire looks organic & volumetric!
+            phong_shader.set_vec3("emissiveColor", *outer_em)
+            for ti, (ox, oz, base_tilt) in enumerate(((-0.08, 0.03, 9.0), (0.08, -0.03, -9.0), (0.0, 0.05, 0.0))):
+                flick = math.sin(time_sec * (11.0 + ti * 2.7) + ph + ti * 1.6)
+                h_sc = 0.56 + 0.16 * flick
+                w_sc = 0.24 + 0.04 * math.cos(time_sec * 9.0 + ti)
+                mt = glm.translate(ident, glm.vec3(bpos.x + ox + sway_x, 2.08 + h_sc * 0.22, bpos.z + oz))
+                mt = glm.rotate(mt, math.radians(base_tilt + 7.5 * flick), glm.vec3(0.0, 0.0, 1.0))
+                mt = glm.scale(mt, glm.vec3(w_sc, h_sc, w_sc))
+                phong_shader.set_mat4("model", mt)
+                self.cone.draw()
 
     def draw_bridge_surface(self, phong_shader, blend_reflection=True):
         phong_shader.use()
+        d_tex, s_tex, n_tex = self._deck_textures()
+        deck_alpha = self.stage_info["deck_alpha"] if blend_reflection else 1.0
         if blend_reflection:
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-            deck_alpha = 0.79
-        else:
-            deck_alpha = 1.0
 
+        spec_val = 2.05 if self.stage_key == "frost_shrine" else 1.55
+        shiny_val = 88.0 if self.stage_key == "frost_shrine" else 64.0
         self._bind_material(
-            phong_shader, self.stone_diff, self.stone_spec, self.stone_norm, norm_str=1.15,
-            base=(1.0, 1.0, 1.0), spec_str=1.55, shininess=64.0, uv=(7.5, 1.8), alpha=deck_alpha
+            phong_shader, d_tex, s_tex, n_tex, norm_str=1.15,
+            base=(1.0, 1.0, 1.0), spec_str=spec_val, shininess=shiny_val,
+            uv=(7.5, 1.8), alpha=deck_alpha
         )
         self._draw_box(phong_shader, (0.0, -0.02, 0.0), (19.5, 0.04, 3.60))
 
@@ -274,70 +548,145 @@ class PitArena:
     def draw(self, phong_shader, time_sec, skip_top_surface=False):
         phong_shader.use()
         ident = glm.mat4(1.0)
+        d_tex, s_tex, n_tex = self._deck_textures()
+        b = self.batches[self.stage_key]
 
         if not skip_top_surface:
             self.draw_bridge_surface(phong_shader, blend_reflection=False)
 
-        # Bridge lower slab + Pit floor (tiled UVs)
+        # Solid lower bridge slab
         self._bind_material(
-            phong_shader, self.stone_diff, self.stone_spec, self.stone_norm, norm_str=1.1,
-            base=(0.86, 0.85, 0.92), spec_str=1.2, shininess=44.0, uv=(8.0, 1.5)
+            phong_shader, d_tex, s_tex, n_tex, norm_str=1.05,
+            base=(0.84, 0.86, 0.92), spec_str=1.2, shininess=46.0, uv=(8.0, 1.5)
         )
         self._draw_box(phong_shader, (0.0, -0.31, 0.0), (19.5, 0.54, 4.12))
 
-        self._bind_material(
-            phong_shader, self.stone_diff, self.stone_spec, self.stone_norm, norm_str=1.0,
-            base=(0.45, 0.44, 0.52), spec_str=0.95, shininess=34.0, uv=(12.0, 8.0)
-        )
-        self._draw_box(phong_shader, (0.0, self.PIT_FLOOR_Y - 0.3, -1.0), (28.0, 0.6, 16.0))
+        # =====================================================================
+        # STAGE-SPECIFIC ARCHITECTURE & ANIMATED ENVIRONMENTAL HAZARDS
+        # =====================================================================
+        if self.stage_key == "the_pit":
+            self._bind_material(
+                phong_shader, self.stone_diff, self.stone_spec, self.stone_norm, norm_str=1.0,
+                base=(0.45, 0.44, 0.52), spec_str=0.95, shininess=34.0, uv=(12.0, 8.0)
+            )
+            self._draw_box(phong_shader, (0.0, -8.3, -1.0), (28.0, 0.6, 16.0))
 
-        # Batched stone masonry (curbs, parapets, piers, plinths, capitals, pagoda lintels) - 1 draw call!
-        self._bind_material(
-            phong_shader, self.stone_diff, self.stone_spec, self.stone_norm, norm_str=1.1,
-            base=(0.86, 0.84, 0.90), spec_str=1.35, shininess=50.0, uv=(1.5, 1.5)
-        )
-        phong_shader.set_mat4("model", ident)
-        self.stone_batch.draw()
+            self._bind_material(
+                phong_shader, self.stone_diff, self.stone_spec, self.stone_norm, norm_str=1.1,
+                base=(0.86, 0.84, 0.90), spec_str=1.35, shininess=50.0, uv=(1.5, 1.5)
+            )
+            phong_shader.set_mat4("model", ident)
+            b["stone"].draw()
 
-        # Batched fluted marble columns & pedestals - 1 draw call!
-        self._bind_material(
-            phong_shader, self.pillar_diff, self.pillar_spec, self.pillar_norm, norm_str=1.25,
-            base=(1.0, 1.0, 1.0), spec_str=1.55, shininess=60.0, uv=(1.0, 2.5)
-        )
-        phong_shader.set_mat4("model", ident)
-        self.pillar_batch.draw()
+            self._bind_material(
+                phong_shader, self.pillar_diff, self.pillar_spec, self.pillar_norm, norm_str=1.25,
+                base=(1.0, 1.0, 1.0), spec_str=1.55, shininess=60.0, uv=(1.0, 2.5)
+            )
+            phong_shader.set_mat4("model", ident)
+            b["pillar"].draw()
 
-        # Batched forged metal (brazier cages, hanging chains & all 68 Pit steel spikes!) - 1 draw call!
-        self._bind_material(
-            phong_shader, self.metal_diff, self.metal_spec,
-            base=(0.64, 0.66, 0.74), spec_str=2.1, shininess=92.0,
-            rim_col=(0.55, 0.65, 0.90), rim_str=0.28
-        )
-        phong_shader.set_mat4("model", ident)
-        self.metal_batch.draw()
+            self._bind_material(
+                phong_shader, self.metal_diff, self.metal_spec,
+                base=(0.64, 0.66, 0.74), spec_str=2.1, shininess=92.0,
+                rim_col=(0.55, 0.65, 0.90), rim_str=0.28
+            )
+            phong_shader.set_mat4("model", ident)
+            b["metal"].draw()
 
-        # Animated HDR Brazier Flames
-        self._bind_material(
-            phong_shader, None, None, use_tex=False, use_spec=False,
-            base=(0.1, 0.02, 0.0), spec_str=0.0,
-            emissive=(1.55, 0.56, 0.08), rim_str=0.0
-        )
-        for idx, bpos in enumerate(self.BRAZIER_POSITIONS):
-            sway_x = 0.06 * math.sin(time_sec * 8.0 + idx * 2.1)
-            stretch = 0.78 + 0.18 * math.sin(time_sec * 13.0 + idx * 1.4)
-            phong_shader.set_vec3("emissiveColor", 1.55, 0.56, 0.08)
-            m = glm.scale(glm.translate(ident, glm.vec3(bpos.x + sway_x, 2.16, bpos.z)), glm.vec3(0.48, stretch, 0.48))
-            phong_shader.set_mat4("model", m)
-            self.cone.draw()
+        elif self.stage_key == "dead_pool":
+            # Dungeon masonry + pillars + iron grates
+            self._bind_material(
+                phong_shader, self.dp_diff, self.dp_spec, self.dp_norm, norm_str=1.15,
+                base=(0.88, 0.92, 0.86), spec_str=1.35, shininess=50.0, uv=(1.8, 1.8)
+            )
+            phong_shader.set_mat4("model", ident)
+            b["stone"].draw()
+            b["pillar"].draw()
 
-            phong_shader.set_vec3("emissiveColor", 1.85, 1.45, 0.52)
-            m_core = glm.scale(glm.translate(ident, glm.vec3(bpos.x + sway_x * 0.5, 1.98, bpos.z)), glm.vec3(0.30, 0.38, 0.30))
-            phong_shader.set_mat4("model", m_core)
-            self.sphere.draw()
+            self._bind_material(
+                phong_shader, self.metal_diff, self.metal_spec,
+                base=(0.48, 0.50, 0.46), spec_str=1.95, shininess=84.0,
+                rim_col=(0.30, 0.95, 0.35), rim_str=0.25
+            )
+            phong_shader.set_mat4("model", ident)
+            b["metal"].draw()
 
-        # Rising HDR glowing embers
+            # 6 Pendulum-Swinging 3D Overhead Iron Chains & Meat-Hooks!
+            for hi, hx in enumerate((-6.0, -3.6, -1.45, 1.45, 3.6, 6.0)):
+                hz = -2.05 if hi % 2 == 0 else -2.95
+                sway_ang = math.radians(8.5 * math.sin(time_sec * 1.55 + hi * 1.25))
+                mh = glm.translate(ident, glm.vec3(hx, 4.65, hz))
+                mh = glm.rotate(mh, sway_ang, glm.vec3(0.0, 0.0, 1.0))
+                phong_shader.set_mat4("model", mh)
+                b["hook"].draw()
+
+            # Boiling HDR Emerald Acid Moat surrounding & beneath the bridge (y = -1.15)!
+            acid_pulse = 0.90 + 0.10 * math.sin(time_sec * 3.8)
+            self._bind_material(
+                phong_shader, self.dp_diff, self.dp_spec, self.dp_norm, norm_str=0.65,
+                base=(0.14, 0.62, 0.16), spec_str=1.85, shininess=78.0, uv=(9.0, 5.0),
+                emissive=(0.20 * acid_pulse, 1.32 * acid_pulse, 0.24 * acid_pulse),
+                rim_col=(0.45, 1.0, 0.45), rim_str=0.35
+            )
+            bob_y = 0.04 * math.sin(time_sec * 2.4)
+            self._draw_box(phong_shader, (0.0, -1.18 + bob_y, 0.2), (28.0, 0.25, 17.5))
+
+            # Rising 3D Buoyant Glowing Acid Bubbles & Popping Globules!
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.25, 0.88, 0.25), spec_str=2.0, shininess=96.0,
+                emissive=(0.55, 1.80, 0.42), rim_str=0.0
+            )
+            for ab in self.acid_bubbles:
+                t_b = ((time_sec * ab["speed"] + ab["phase"]) % 1.8) / 1.8
+                by = -1.10 + bob_y + 0.48 * t_b
+                rad = ab["max_r"] * math.sin(t_b * math.pi)
+                # Bias half the bubbles into the visible foreground/background moat bands!
+                az = (2.35 + abs(ab["z"]) * 0.42) if ab["phase"] < 4.0 else (-2.35 - abs(ab["z"]) * 0.35)
+                mb = glm.scale(glm.translate(ident, glm.vec3(ab["x"], by, az)), glm.vec3(rad, rad * 0.85, rad))
+                phong_shader.set_mat4("model", mb)
+                self.sphere.draw()
+
+        else:  # frost_shrine
+            # Frozen ravine floor + snow-drifted jade masonry
+            self._bind_material(
+                phong_shader, self.ice_diff, self.ice_spec, self.ice_norm, norm_str=1.0,
+                base=(0.65, 0.80, 0.95), spec_str=1.4, shininess=64.0, uv=(10.0, 7.0)
+            )
+            self._draw_box(phong_shader, (0.0, -7.1, -1.0), (28.0, 0.6, 16.0))
+
+            self._bind_material(
+                phong_shader, self.ice_diff, self.ice_spec, self.ice_norm, norm_str=1.15,
+                base=(0.92, 0.96, 1.0), spec_str=1.5, shininess=68.0, uv=(1.6, 1.6)
+            )
+            phong_shader.set_mat4("model", ident)
+            b["stone"].draw()
+
+            # Crimson-Lacquer & Gold Lin Kuei Torii Pagoda Gate
+            self._bind_material(
+                phong_shader, self.pillar_diff, self.pillar_spec, self.pillar_norm, norm_str=0.9,
+                base=(0.86, 0.16, 0.16), spec_str=1.55, shininess=64.0, uv=(1.0, 2.0),
+                rim_col=(0.45, 0.88, 1.0), rim_str=0.25
+            )
+            phong_shader.set_mat4("model", ident)
+            b["torii"].draw()
+
+            self._bind_material(
+                phong_shader, self.metal_diff, self.metal_spec,
+                base=(0.72, 0.82, 0.94), spec_str=2.0, shininess=90.0
+            )
+            phong_shader.set_mat4("model", ident)
+            b["metal"].draw()
+
+        # =====================================================================
+        # BRAZIER HDR FLAMES & STAGE ATMOSPHERIC WEATHER / MIST
+        # =====================================================================
+        _, core_em, _ = self._flame_colors()
+        self._draw_brazier_flames(phong_shader, time_sec)
+
+        # Rising HDR Brazier Embers (tinted to match Fire / Soul-Acid / Cryo-Frost!)
         phong_shader.set_vec3("baseColor", 0.0, 0.0, 0.0)
-        phong_shader.set_vec3("emissiveColor", 1.75, 0.95, 0.22)
+        phong_shader.set_vec3("emissiveColor", *core_em)
         for e in self.embers:
             life = ((time_sec * e["speed"] + e["phase"]) % 2.6) / 2.6
             ex = e["origin"].x + math.sin(time_sec * 3.0 + e["phase"]) * 0.18 + e["drift_x"] * life
@@ -346,6 +695,68 @@ class PitArena:
             size = 0.046 * (1.0 - 0.65 * life)
             self._draw_box(phong_shader, (ex, ey, ez), (size, size, size))
 
+        # Translucent Stage Immersion Layer (Crystal Ice Spires + Blizzard Snow OR Chasm Mist!)
+        if self.stage_key == "frost_shrine":
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            self._bind_material(
+                phong_shader, self.ice_diff, self.ice_spec, None, 0.0,
+                base=(0.48, 0.90, 1.0), spec_str=2.2, shininess=96.0,
+                emissive=(0.12, 0.42, 0.68), rim_col=(0.65, 0.98, 1.0), rim_str=0.65, alpha=0.72
+            )
+            phong_shader.set_mat4("model", ident)
+            b["crystals"].draw()
+
+            # 96 Wind-Swept 3D Blizzard Snowflakes!
+            GL.glDepthMask(GL.GL_FALSE)
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.9, 0.96, 1.0), spec_str=0.0, emissive=(0.85, 0.95, 1.15), alpha=0.78
+            )
+            for sf in self.snowflakes:
+                sx = ((sf["x0"] + time_sec * sf["wind_x"] + 11.0) % 22.0) - 11.0
+                sy = 6.8 - ((sf["y0"] + time_sec * sf["speed_y"]) % 7.2)
+                sz = sf["z0"] + 0.25 * math.sin(time_sec * 2.4 + sf["phase"])
+                s = sf["size"]
+                self._draw_box(phong_shader, (sx, sy, sz), (s * 1.4, s, s))
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDisable(GL.GL_BLEND)
+
+        elif self.stage_key == "dead_pool":
+            # Glowing Toxic Emerald Acid Fumes drifting above the boiling vat!
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            GL.glDepthMask(GL.GL_FALSE)
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.14, 0.55, 0.18), spec_str=0.0, emissive=(0.10, 0.42, 0.12), alpha=0.14
+            )
+            for mi, my in enumerate((-0.78, -0.42)):
+                mx = 1.8 * math.sin(time_sec * 0.48 + mi * 2.2)
+                m = glm.scale(glm.translate(ident, glm.vec3(mx, my, -0.6)), glm.vec3(22.0, 1.0, 12.0))
+                phong_shader.set_mat4("model", m)
+                self.disc.draw()
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDisable(GL.GL_BLEND)
+
+        elif self.stage_key == "the_pit":
+            # Drifting Moonlit Chasm Mist Layers floating beneath the bridge!
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            GL.glDepthMask(GL.GL_FALSE)
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.22, 0.26, 0.42), spec_str=0.0, emissive=(0.06, 0.08, 0.16), alpha=0.16
+            )
+            for mi, my in enumerate((-2.3, -4.4)):
+                mx = 1.6 * math.sin(time_sec * 0.35 + mi * 2.0)
+                m = glm.scale(glm.translate(ident, glm.vec3(mx, my, -1.2)), glm.vec3(22.0, 1.0, 11.0))
+                phong_shader.set_mat4("model", m)
+                self.disc.draw()
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDisable(GL.GL_BLEND)
+
+        phong_shader.set_float("alpha", 1.0)
         phong_shader.set_vec3("emissiveColor", 0.0, 0.0, 0.0)
         phong_shader.set_bool("useNormalMap", False)
 
@@ -385,17 +796,20 @@ class PitArena:
         GL.glDepthMask(GL.GL_TRUE)
         GL.glDisable(GL.GL_BLEND)
 
-    def draw_skybox(self, sky_shader, view, proj, finish_him=False):
+    def draw_skybox(self, sky_shader, view, proj, finish_him=False, time_sec=0.0):
         GL.glDepthFunc(GL.GL_LEQUAL)
         sky_shader.use()
         sky_shader.set_mat4("view", view)
         sky_shader.set_mat4("projection", proj)
+        bolt = self._lightning_intensity(time_sec)
         if finish_him:
             sky_shader.set_vec3("skyTint", 1.28, 0.42, 0.46)
+        elif bolt > 0.0:
+            sky_shader.set_vec3("skyTint", 1.65, 1.75, 2.05)
         else:
             sky_shader.set_vec3("skyTint", 1.0, 1.0, 1.0)
         GL.glActiveTexture(GL.GL_TEXTURE0)
-        GL.glBindTexture(GL.GL_TEXTURE_CUBE_MAP, self.sky_cubemap)
+        GL.glBindTexture(GL.GL_TEXTURE_CUBE_MAP, self.cubemaps[self.stage_key])
         GL.glBindVertexArray(self.sky_vao)
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, 36)
         GL.glDepthFunc(GL.GL_LESS)

@@ -428,30 +428,215 @@ def make_skybox_faces(rng):
         _save_rgb(np.stack([r, g, b], axis=-1), fname)
 
 
+def make_deadpool_stone(rng):
+    """512px corroded dungeon iron-stone slabs with riveted grates & glowing green acid seepage."""
+    s = 512
+    y, x = np.mgrid[0:s, 0:s]
+    macro = _fbm(s, rng, octaves=(8, 16, 32, 64, 128), persistence=0.58)
+    micro = _fbm(s, rng, octaves=(64, 128, 256), persistence=0.62)
+
+    row_h, brick_w = s // 4, s // 2
+    row_idx = y // row_h
+    x_sh = (x + (row_idx % 2) * (brick_w // 2)) % s
+    dy_e = np.minimum(y % row_h, row_h - (y % row_h)).astype(np.float32)
+    dx_e = np.minimum(x_sh % brick_w, brick_w - (x_sh % brick_w)).astype(np.float32)
+    d_joint = np.minimum(dy_e, dx_e) + 3.0 * macro
+    bevel = np.clip((d_joint - 4.0) / 10.0, 0.0, 1.0)
+    mortar = d_joint < 4.5
+
+    # Iron hazard border grate with diamond tread + acid slime pooling in joints
+    trim = (y < 36) | (y > s - 36)
+    tread = np.abs(np.sin(x * 0.22) * np.cos(y * 0.22))
+    slime = np.clip((0.28 - bevel) * 2.4 + 0.35 * macro, 0.0, 1.0)
+
+    base = (52.0 + 18.0 * macro + 9.0 * micro) * (0.45 + 0.55 * bevel)
+    r = base * (0.86 - 0.35 * slime) + 18.0 * slime
+    g = base * (0.95 - 0.10 * slime) + 92.0 * slime
+    b = base * (0.84 - 0.35 * slime) + 22.0 * slime
+
+    rust_iron = 88.0 + 38.0 * tread + 14.0 * micro
+    r[trim] = rust_iron[trim] * 0.96
+    g[trim] = rust_iron[trim] * 0.88
+    b[trim] = rust_iron[trim] * 0.78
+
+    _save_rgb(np.stack([r, g, b], axis=-1), "deadpool_stone_diffuse.png")
+
+    spec = 48.0 + 145.0 * slime + 28.0 * micro
+    spec[trim] = 195.0 + 40.0 * tread[trim]
+    _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "deadpool_stone_specular.png")
+
+    height = bevel * 1.2 + 0.22 * macro - 0.35 * mortar
+    height[trim] = 1.45 + 0.35 * tread[trim]
+    _save_normal_map(height, strength=3.2, filename="deadpool_stone_normal.png")
+
+
+def make_glacier_ice(rng):
+    """512px fractured deep-cyan glacier mirror ice with crystalline veins & carved white-jade trim."""
+    s = 512
+    y, x = np.mgrid[0:s, 0:s]
+    macro = _fbm(s, rng, octaves=(6, 12, 24, 48, 96, 192), persistence=0.58)
+    micro = _fbm(s, rng, octaves=(64, 128, 256), persistence=0.62)
+
+    # Intersecting crystalline ice fracture veins
+    c1 = np.abs(np.sin(x * 0.022 + y * 0.015 + 2.8 * macro))
+    c2 = np.abs(np.cos(x * 0.016 - y * 0.026 + 2.4 * macro))
+    vein = np.exp(-((np.minimum(c1, c2)) / 0.045) ** 1.6)
+    frost_patch = np.clip((macro - 0.26) * 2.4, 0.0, 1.0)
+
+    r = 68.0 + 32.0 * macro + 135.0 * vein + 125.0 * frost_patch + 8.0 * micro
+    g = 148.0 + 36.0 * macro + 92.0 * vein + 82.0 * frost_patch + 8.0 * micro
+    b = 205.0 + 28.0 * macro + 48.0 * vein + 42.0 * frost_patch + 8.0 * micro
+
+    # Carved silver-jade Lin Kuei temple border along bridge edges
+    trim = (y < 34) | (y > s - 34)
+    carve = np.sin(x * (2.0 * math.pi / 48.0)) * np.cos(y * (2.0 * math.pi / 18.0))
+    jade = 188.0 + 28.0 * carve + 10.0 * micro
+    r[trim] = jade[trim] * 0.88
+    g[trim] = jade[trim] * 0.98
+    b[trim] = jade[trim] * 1.06
+
+    _save_rgb(np.stack([r, g, b], axis=-1), "glacier_ice_diffuse.png")
+
+    # Mirror-like glacier ice specular (~220), matte on snowy frost patches (~75)
+    spec = 218.0 - 135.0 * frost_patch - 35.0 * vein + 12.0 * micro
+    spec[trim] = 195.0 + 30.0 * carve[trim]
+    _save_rgb(np.repeat(spec[..., None], 3, axis=-1), "glacier_ice_specular.png")
+
+    height = 1.0 - 0.55 * vein + 0.25 * frost_patch + 0.08 * micro
+    height[trim] = 1.45 + 0.32 * carve[trim]
+    _save_normal_map(height, strength=2.6, filename="glacier_ice_normal.png")
+
+
+def make_deadpool_skybox(rng):
+    """6-face 512px Subterranean Dead Pool Vaulted Cavern Skybox lit by glowing green acid mist."""
+    s = 512
+    faces = ["sky_dp_px.png", "sky_dp_nx.png", "sky_dp_py.png", "sky_dp_ny.png", "sky_dp_pz.png", "sky_dp_nz.png"]
+    lin = np.linspace(-1.0, 1.0, s, dtype=np.float32)
+    uu, vv = np.meshgrid(lin, -lin)
+    face_dirs = [
+        (np.ones_like(uu), vv, -uu), (-np.ones_like(uu), vv, uu),
+        (uu, np.ones_like(uu), -vv), (uu, -np.ones_like(uu), vv),
+        (uu, vv, np.ones_like(uu)), (-uu, vv, -np.ones_like(uu)),
+    ]
+    rock = _fbm(s, rng, octaves=(6, 12, 24, 48, 96), persistence=0.6)
+
+    for fname, (dx, dy, dz) in zip(faces, face_dirs):
+        norm = np.sqrt(dx * dx + dy * dy + dz * dz)
+        nx, ny, nz = dx / norm, dy / norm, dz / norm
+        up_t = np.clip(ny, 0.0, 1.0)
+        down_t = np.clip(-ny, 0.0, 1.0)
+        az = np.arctan2(nz, nx)
+
+        # Dark vaulted dungeon stone ceiling (+Y) -> eerie emerald-lit toxic cavern below (-Y)
+        r = 14.0 * (1.0 - down_t) + 18.0 * down_t + 7.0 * rock
+        g = 22.0 * (1.0 - down_t) + 118.0 * (down_t ** 0.75) + 14.0 * rock
+        b = 16.0 * (1.0 - down_t) + 24.0 * down_t + 7.0 * rock
+
+        # Rising toxic green horizon mist & gothic dungeon arches in background
+        mist = np.exp(-((ny + 0.12) / 0.24) ** 2) * (0.65 + 0.35 * rock)
+        r += 16.0 * mist
+        g += 78.0 * mist
+        b += 18.0 * mist
+
+        # Distant glowing green iron-grated dungeon alcoves along the cavern walls
+        arch_rep = np.cos(az * 8.0)
+        in_arch = (arch_rep > 0.55) & (ny > -0.02) & (ny < 0.26 - 0.12 * (1.0 - arch_rep))
+        bars = in_arch & ((np.abs(np.sin(az * 64.0)) < 0.22) | (np.abs(np.sin(ny * 45.0)) < 0.16))
+        glow_win = in_arch & (~bars)
+        r[glow_win] = 48.0
+        g[glow_win] = 175.0 + 35.0 * rock[glow_win]
+        b[glow_win] = 52.0
+        r[bars], g[bars], b[bars] = 10.0, 14.0, 12.0
+
+        # Jagged cavern stalactites hanging from upper vault
+        stal = 0.42 + 0.12 * np.sin(az * 14.0) + 0.07 * np.cos(az * 31.0)
+        stal_mask = np.clip((ny - stal) / 0.015, 0.0, 1.0)
+        r *= (1.0 - 0.55 * stal_mask)
+        g *= (1.0 - 0.55 * stal_mask)
+        b *= (1.0 - 0.55 * stal_mask)
+
+        _save_rgb(np.stack([r, g, b], axis=-1), fname)
+
+
+def make_frost_skybox(rng):
+    """6-face 512px Himalayan Blizzard Skybox with dancing Emerald-Violet Aurora Borealis!"""
+    s = 512
+    faces = ["sky_frost_px.png", "sky_frost_nx.png", "sky_frost_py.png", "sky_frost_ny.png", "sky_frost_pz.png", "sky_frost_nz.png"]
+    lin = np.linspace(-1.0, 1.0, s, dtype=np.float32)
+    uu, vv = np.meshgrid(lin, -lin)
+    face_dirs = [
+        (np.ones_like(uu), vv, -uu), (-np.ones_like(uu), vv, uu),
+        (uu, np.ones_like(uu), -vv), (uu, -np.ones_like(uu), vv),
+        (uu, vv, np.ones_like(uu)), (-uu, vv, -np.ones_like(uu)),
+    ]
+    aurora_fbm = _fbm(s, rng, octaves=(4, 8, 16, 32, 64), persistence=0.6)
+
+    for fname, (dx, dy, dz) in zip(faces, face_dirs):
+        norm = np.sqrt(dx * dx + dy * dy + dz * dz)
+        nx, ny, nz = dx / norm, dy / norm, dz / norm
+        up_t = np.clip(ny, 0.0, 1.0)
+        down_t = np.clip(-ny, 0.0, 1.0)
+        az = np.arctan2(nz, nx)
+
+        # Crisp arctic twilight sky -> icy mist chasm below
+        r = 18.0 * (1.0 - up_t) ** 1.8 + 5.0 * up_t
+        g = 36.0 * (1.0 - up_t) ** 1.6 + 14.0 * up_t
+        b = 68.0 * (1.0 - up_t) ** 1.3 + 38.0 * up_t
+
+        mtn_h = (
+            0.13
+            + 0.085 * np.sin(az * 4.0 + 0.4)
+            + 0.045 * np.cos(az * 11.0 - 1.5)
+            + 0.022 * np.sin(az * 23.0)
+        )
+
+        # Bright winter stars
+        stars = (rng.random((s, s)) > 0.9986) & (ny > mtn_h + 0.02)
+        tw = rng.uniform(175.0, 255.0, (s, s))
+        r[stars], g[stars], b[stars] = tw[stars] * 0.9, tw[stars] * 0.96, 255.0
+
+        # Dancing Aurora Borealis Curtains across the upper sky!
+        curtain_wave = np.sin(az * 6.0 + 2.8 * aurora_fbm + ny * 3.5)
+        curtain = np.exp(-((curtain_wave) / 0.42) ** 2) * np.exp(-((ny - 0.38) / 0.24) ** 2) * (ny > mtn_h)
+        violet_shift = np.clip((ny - 0.36) * 3.2, 0.0, 1.0)
+        r += curtain * (22.0 + 105.0 * violet_shift)
+        g += curtain * (175.0 * (1.0 - 0.45 * violet_shift))
+        b += curtain * (145.0 + 75.0 * violet_shift)
+
+        # Snow-capped jagged Himalayan peaks illuminated by Aurora & Moonlight!
+        mtn_mask = np.clip((mtn_h - ny) / 0.0045, 0.0, 1.0) * (ny > -0.25)
+        snow_cap = np.clip((ny - (mtn_h - 0.075)) / 0.055, 0.0, 1.0) * (0.65 + 0.35 * aurora_fbm)
+        mr = 18.0 + 165.0 * snow_cap
+        mg = 28.0 + 188.0 * snow_cap
+        mb = 48.0 + 202.0 * snow_cap
+        r = r * (1.0 - mtn_mask) + mr * mtn_mask
+        g = g * (1.0 - mtn_mask) + mg * mtn_mask
+        b = b * (1.0 - mtn_mask) + mb * mtn_mask
+
+        # Frozen ravine mist below
+        ice_fog = np.exp(-((ny + 0.20) / 0.22) ** 2)
+        abyss = 1.0 - np.clip(down_t * 1.8, 0.0, 1.0)
+        r = r * abyss + 28.0 * ice_fog
+        g = g * abyss + 62.0 * ice_fog
+        b = b * abyss + 95.0 * ice_fog
+
+        _save_rgb(np.stack([r, g, b], axis=-1), fname)
+
+
 def ensure_resources():
-    """Generate procedural textures & normal maps if any are missing."""
+    """Generate procedural textures, normal maps & 3 stage skyboxes if any are missing."""
     os.makedirs(TEX_DIR, exist_ok=True)
     needed = [
-        "pit_stone_diffuse.png",
-        "pit_stone_specular.png",
-        "pit_stone_normal.png",
-        "pillar_diffuse.png",
-        "pillar_specular.png",
-        "pillar_normal.png",
-        "ninja_armor_diffuse.png",
-        "ninja_armor_specular.png",
-        "ninja_armor_normal.png",
-        "ninja_cloth_diffuse.png",
-        "ninja_cloth_specular.png",
-        "ninja_cloth_normal.png",
-        "ninja_skin_diffuse.png",
-        "ninja_skin_specular.png",
-        "reptile_skin_diffuse.png",
-        "reptile_skin_specular.png",
-        "reptile_skin_normal.png",
-        "dark_metal_diffuse.png",
-        "dark_metal_specular.png",
-        "sky_nz.png",
+        "pit_stone_diffuse.png", "pit_stone_specular.png", "pit_stone_normal.png",
+        "pillar_diffuse.png", "pillar_specular.png", "pillar_normal.png",
+        "deadpool_stone_diffuse.png", "deadpool_stone_specular.png", "deadpool_stone_normal.png",
+        "glacier_ice_diffuse.png", "glacier_ice_specular.png", "glacier_ice_normal.png",
+        "ninja_armor_diffuse.png", "ninja_armor_specular.png", "ninja_armor_normal.png",
+        "ninja_cloth_diffuse.png", "ninja_cloth_specular.png", "ninja_cloth_normal.png",
+        "ninja_skin_diffuse.png", "ninja_skin_specular.png",
+        "reptile_skin_diffuse.png", "reptile_skin_specular.png", "reptile_skin_normal.png",
+        "dark_metal_diffuse.png", "dark_metal_specular.png",
+        "sky_nz.png", "sky_dp_nz.png", "sky_frost_nz.png",
     ]
     if all(os.path.exists(os.path.join(TEX_DIR, f)) for f in needed):
         return
@@ -463,13 +648,17 @@ def generate_all():
     rng = np.random.default_rng(42)
     make_pit_stone(rng)
     make_pillar_stone(rng)
+    make_deadpool_stone(rng)
+    make_glacier_ice(rng)
     make_ninja_armor(rng)
     make_ninja_cloth(rng)
     make_ninja_skin(rng)
     make_reptile_skin(rng)
     make_dark_metal(rng)
     make_skybox_faces(rng)
-    print(f"[make_resources] Generated fBm textures, normal maps & volumetric skybox in {TEX_DIR}")
+    make_deadpool_skybox(rng)
+    make_frost_skybox(rng)
+    print(f"[make_resources] Generated all 3 stage texture sets, normal maps & skyboxes in {TEX_DIR}")
 
 
 if __name__ == "__main__":
