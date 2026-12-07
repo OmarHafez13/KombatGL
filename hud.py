@@ -457,7 +457,7 @@ class ArcadeHUD:
             self._draw_ai_brain_panel(width, height, ai_ctrl)
 
         snd_tag = "MUTED" if muted else "ON"
-        hint = f"[M] MENU  [F/G/R] HIT  [H] ORB  [Q/L1] ARCANE  [E/R1] SIG  [T] X-RAY  [0] AUDIO:{snd_tag}  [B] AI  [X] BOX  [V] SHADER"
+        hint = f"[M] MENU  [H] ORB  [Q/L1] ARCANE  [E/R1] SIG  [T] X-RAY  [F1/9] CG LAB  [P] PHOTO  [C] 3D CAM  [V] SHADER  [0] SND:{snd_tag}"
         self._draw_footer_bar(width, height, hint)
 
         self._flush(width, height)
@@ -773,3 +773,42 @@ class ArcadeHUD:
             if rx <= mx <= rx + rw and ry <= my <= ry + rh:
                 return idx
         return None
+
+    def draw_gfx_inspector_overlay(
+        self, width: int, height: int,
+        gfx_cfg: dict, fps: float, debug_label: str, photo_paused: bool
+    ):
+        """Interactive Computer Graphics Pipeline Telemetry & Real-Time Pass Switchboard ([F1] / [9])!"""
+        self._begin()
+        pw, ph = 392.0, 212.0
+        px, py = 20.0, height - ph - 38.0
+        self._ornate_panel(px, py, pw, ph, (0.32, 0.86, 1.0), active=True, alpha=0.92)
+
+        ms = 1000.0 / max(fps, 1.0)
+        hdr_txt = f"CG LAB | {int(round(fps))} FPS ({ms:.1f}MS)" if photo_paused else f"CG PIPELINE LAB  |  {int(round(fps))} FPS ({ms:.1f} MS)"
+        self._text(px + 12, py + 9, hdr_txt, 1.32, (0.42, 0.94, 1.0, 1.0))
+        if photo_paused:
+            self._rect(px + pw - 94, py + 7, 82, 16, (1.0, 0.78, 0.18, 1.0))
+            self._text_centered(px + pw - 53, py + 10, "3D FROZEN", 1.15, (0.05, 0.05, 0.09, 1.0), shadow=False)
+
+        self._text(px + 12, py + 28, f"[V] {debug_label[:42].upper()}", 1.14, (1.0, 0.86, 0.36, 1.0), shadow=False)
+        self._rect(px + 12, py + 43, pw - 24, 1.2, (0.32, 0.86, 1.0, 0.45))
+
+        rows = (
+            ("1", "2048X2048 POISSON PCF SHADOWS", gfx_cfg["shadows"]),
+            ("2", "COTANGENT TBN NORMAL MAPPING",  gfx_cfg["normals"]),
+            ("3", "PLANAR + CUBEMAP SCHLICK IBL",  gfx_cfg["reflections"]),
+            ("4", "DEPTH-BUFFER SPIRAL SSAO",      gfx_cfg["ssao"]),
+            ("5", "VOLUMETRIC GOD RAYS (SHAFTS)",  gfx_cfg["godrays"]),
+            ("6", "HDR BLOOM + BOKEH DOF + ACES",  gfx_cfg["hdr"]),
+        )
+        for ri, (k_lbl, title, enabled) in enumerate(rows):
+            ry = py + 51 + ri * 23.0
+            self._text(px + 12, ry + 3, f"[{k_lbl}] {title}", 1.14, (0.90, 0.94, 0.98, 1.0) if enabled else (0.52, 0.56, 0.64, 0.95), shadow=False)
+            bx = px + pw - 54
+            self._rect(bx, ry, 42, 16, (0.16, 0.82, 0.36, 0.95) if enabled else (0.24, 0.14, 0.18, 0.90))
+            self._border(bx, ry, 42, 16, 1.0, (0.45, 1.0, 0.62, 0.95) if enabled else (0.65, 0.32, 0.36, 0.8))
+            self._text_centered(bx + 21, ry + 4, "ON" if enabled else "OFF", 1.14, (0.04, 0.08, 0.05, 1.0) if enabled else (0.92, 0.72, 0.72, 1.0), shadow=False)
+
+        self._text(px + 12, py + ph - 18, "[1-6] TOGGLE PASS  |  [P] FREEZE  |  [C] 3D FLY CAM", 1.04, (0.78, 0.86, 0.96, 0.92), shadow=False)
+        self._flush(width, height)

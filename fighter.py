@@ -752,6 +752,8 @@ class ArcaneAnomaly:
                     else:
                         if self.kind == "scorpion":
                             self.target.burn_timer = 1.8
+                        elif self.kind == "raiden":
+                            self.target.shock_timer = 1.8
                         self.target.vx = push_dir * 3.6
                         self.target.vy = 7.4 if self.kind in ("raiden", "scorpion", "ermac") else 4.8
                         self.target.y += 0.03
@@ -1329,6 +1331,7 @@ class Fighter:
         self.blocking = False
         self.freeze_timer = 0.0
         self.burn_timer = 0.0
+        self.shock_timer = 0.0              # Raiden high-voltage plasma veins!
         self.poison_timer = 0.0             # Reptile corrosive acid DoT!
         self.stealth_timer = 0.0            # Reptile optical invisibility!
         self.tk_lift_timer = 0.0            # Ermac telekinetic levitation!
@@ -1563,6 +1566,9 @@ class Fighter:
 
         if self.burn_timer > 0.0:
             self.burn_timer = max(0.0, self.burn_timer - dt)
+
+        if self.shock_timer > 0.0:
+            self.shock_timer = max(0.0, self.shock_timer - dt)
 
         if self.stealth_timer > 0.0:
             self.stealth_timer = max(0.0, self.stealth_timer - dt)
@@ -2212,22 +2218,22 @@ class Fighter:
         is_ermac = self.archetype == "ermac"
 
         mat_textures = {
-            "armor": (assets.armor_diff, assets.armor_spec, 0 if reflection_pass else assets.armor_norm, 1.15, 0.0),
-            "cloth": (assets.cloth_diff, assets.cloth_spec, 0 if reflection_pass else assets.cloth_norm, 0.85, 0.0),
+            "armor": (assets.armor_diff, assets.armor_spec, 0 if reflection_pass else assets.armor_norm, 1.15, 0.0, 0.28),
+            "cloth": (assets.cloth_diff, assets.cloth_spec, 0 if reflection_pass else assets.cloth_norm, 0.85, 0.0, 0.02),
             "skin": (
-                (assets.reptile_diff, assets.reptile_spec, 0 if reflection_pass else assets.reptile_norm, 1.35, 0.16)
+                (assets.reptile_diff, assets.reptile_spec, 0 if reflection_pass else assets.reptile_norm, 1.35, 0.16, 0.14)
                 if is_reptile
-                else (assets.skin_diff, assets.skin_spec, 0, 0.0, 0.36)
+                else (assets.skin_diff, assets.skin_spec, 0, 0.0, 0.36, 0.02)
             ),
-            "metal": (assets.metal_diff, assets.metal_spec, 0, 0.0, 0.0),
-            "flat": (0, 0, 0, 0.0, 0.0),
+            "metal": (assets.metal_diff, assets.metal_spec, 0, 0.0, 0.0, 0.58),
+            "flat": (0, 0, 0, 0.0, 0.0, 0.0),
         }
         gl_state = {"mat": None, "color": None, "spec": None, "shiny": None, "em": None, "alpha": None}
 
         def set_draw_state(mat_name, color, spec, shiny, em, alpha):
             if gl_state["mat"] != mat_name:
                 gl_state["mat"] = mat_name
-                d_tex, s_tex, n_tex, n_str, wrap = mat_textures[mat_name]
+                d_tex, s_tex, n_tex, n_str, wrap, env_r = mat_textures[mat_name]
                 has_tex = d_tex != 0
                 has_norm = n_tex != 0
                 if has_tex:
@@ -2243,6 +2249,7 @@ class Fighter:
                 shader.set_bool("useNormalMap", has_norm)
                 shader.set_float("normalStrength", n_str if has_norm else 0.0)
                 shader.set_float("wrapLighting", wrap)
+                shader.set_float("envReflectivity", 0.0 if reflection_pass else env_r)
             if gl_state["color"] != color:
                 gl_state["color"] = color
                 shader.set_vec3("baseColor", *color)
@@ -2284,6 +2291,19 @@ class Fighter:
 
         shader.set_vec3("rimColor", *self.rim_color)
         shader.set_float("rimStrength", 0.44)
+
+        # Procedural 3D Battle Damage (scratches + blood speculars) & Elemental Surface Coatings!
+        dmg_fx = max(0.0, min(1.0, (1.0 - self.hp / self.MAX_HP) * 1.15))
+        frost_fx = min(1.0, self.freeze_timer * 1.25)
+        burn_fx = min(1.0, self.burn_timer * 1.15)
+        raiden_cast = (
+            self.archetype == "raiden"
+            and self.state == "ATTACK"
+            and self.current_move is not None
+            and self.current_move.name in ("SPECIAL", "SIGNATURE", "ARCANE")
+        )
+        shock_fx = 1.0 if (self.shock_timer > 0.0 or raiden_cast) else 0.0
+        shader.set_vec4("statusFX", dmg_fx, frost_fx, burn_fx, shock_fx)
 
         hand_open_flag = int(
             self.state == "ATTACK"
@@ -2374,6 +2394,35 @@ class Fighter:
             GL.glDisable(GL.GL_BLEND)
 
         set_draw_state("flat", (1.0, 1.0, 1.0), 0.55, 28.0, (0.0, 0.0, 0.0), 1.0)
+        shader.set_vec4("statusFX", 0.0, 0.0, 0.0, 0.0)
+        shader.set_float("envReflectivity", 0.0)
+
+    def draw_shadow(self, shadow_shader, assets: FighterAssets):
+        """Renders this fighter's articulated 3D rig + Verlet cloth into the 2048x2048 Directional Shadow Map!"""
+        if self.stealth_timer > 0.0:
+            return
+        shadow_shader.use()
+        J = self._joints
+        hand_open_flag = int(
+            self.state == "ATTACK"
+            and self.current_move is not None
+            and (self.current_move.name in ("SPECIAL", "ARCANE") or (self.current_move.name == "SIGNATURE" and self.archetype in ("ermac", "raiden")))
+        )
+        for batch in assets.get_compiled_rig(self, hand_open_flag):
+            shadow_shader.set_mat4("model", J[batch["joint"]])
+            batch["mesh"].draw()
+        for rib in self.cloth_ribbons:
+            if not rib.initialized:
+                continue
+            for ni in range(rib.num_nodes - 1):
+                p_a, p_b = rib.pos[ni], rib.pos[ni + 1]
+                seg_v = p_b - p_a
+                slen = max(0.02, float(glm.length(seg_v)))
+                mid_p = (p_a + p_b) * 0.5
+                ang_xy = math.atan2(float(seg_v.y), float(seg_v.x))
+                m_seg = glm.scale(glm.rotate(glm.translate(glm.mat4(1.0), mid_p), ang_xy, glm.vec3(0.0, 0.0, 1.0)), glm.vec3(slen * 1.12, 0.034, 0.022))
+                shadow_shader.set_mat4("model", m_seg)
+                assets.bevel_box.draw()
 
     def draw_debug_hitboxes(self, shader, assets: FighterAssets):
         shader.use()
@@ -2505,7 +2554,10 @@ def resolve_combat(
                     fx.spawn_burst(p.x, p.y, 0.0, (0.25, 1.0, 0.30), count=26, speed=5.8)
                     fx.spawn_decal(defender.x, 0.0, (0.18, 0.72, 0.16), emissive=(0.08, 0.42, 0.08), radius=0.44, alpha=0.68)
                 else:
-                    defender.burn_timer = 1.2 if p.kind == "fire" else 0.0
+                    if p.kind == "fire":
+                        defender.burn_timer = 1.3
+                    elif p.kind == "lightning":
+                        defender.shock_timer = 1.5
                     defender.vx = p.direction * 4.8
                     defender.vy = 3.2
                     defender.y += 0.02
@@ -2549,6 +2601,8 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
     defender.hp = max(0.0, defender.hp - mv.damage)
     defender.freeze_timer = 0.0
     defender.stealth_timer = 0.0
+    if attacker.archetype == "raiden" and mv.name in ("SIGNATURE", "UPPERCUT", "XRAY"):
+        defender.shock_timer = 1.6
     attacker.meter = min(Fighter.MAX_METER, attacker.meter + mv.meter_gain)
     defender.meter = min(Fighter.MAX_METER, defender.meter + mv.damage * 0.45)
 

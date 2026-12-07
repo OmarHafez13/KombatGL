@@ -430,7 +430,7 @@ class PitArena:
         self, shader, diff_tex, spec_tex, norm_tex=None, norm_str=1.0,
         base=(1.0, 1.0, 1.0), spec_str=1.0, shininess=36.0, uv=(1.0, 1.0),
         use_tex=True, use_spec=True, emissive=(0.0, 0.0, 0.0),
-        rim_col=(0.25, 0.30, 0.45), rim_str=0.15, alpha=1.0,
+        rim_col=(0.25, 0.30, 0.45), rim_str=0.15, alpha=1.0, env_refl=0.0,
     ):
         if use_tex and diff_tex is not None:
             GL.glActiveTexture(GL.GL_TEXTURE0)
@@ -448,6 +448,8 @@ class PitArena:
         shader.set_bool("useNormalMap", has_norm)
         shader.set_float("normalStrength", norm_str if has_norm else 0.0)
         shader.set_float("wrapLighting", 0.0)
+        shader.set_float("envReflectivity", env_refl)
+        shader.set_vec4("statusFX", 0.0, 0.0, 0.0, 0.0)
         shader.set_vec3("baseColor", *base)
         shader.set_float("specStrength", spec_str)
         shader.set_float("shininess", shininess)
@@ -472,42 +474,105 @@ class PitArena:
             return 0.92 if self.stage_key == "sky_temple" else 0.85
         return 0.0
 
+    def _dir_light_vector(self) -> glm.vec3:
+        if self.stage_key == "dead_pool":
+            return glm.normalize(glm.vec3(0.20, -0.78, 0.59))
+        if self.stage_key == "frost_shrine":
+            return glm.normalize(glm.vec3(-0.22, -0.74, 0.63))
+        if self.stage_key == "sky_temple":
+            return glm.normalize(glm.vec3(0.18, -0.75, 0.63))
+        return glm.normalize(glm.vec3(0.16, -0.74, 0.65))
+
+    def get_light_space_matrix(self) -> glm.mat4:
+        """Orthographic Directional Shadow-Map Projection*View Matrix covering the entire combat bridge!"""
+        l_dir = self._dir_light_vector()
+        focus = glm.vec3(0.0, 0.85, -0.45)
+        light_pos = focus - l_dir * 16.5
+        l_view = glm.lookAt(light_pos, focus, glm.vec3(0.0, 1.0, 0.0))
+        l_proj = glm.ortho(-10.5, 10.5, -5.2, 7.8, 1.0, 32.0)
+        return l_proj * l_view
+
+    def celestial_godray_source(self, time_sec: float) -> tuple[glm.vec3, tuple[float, float, float]]:
+        """World-space anchor & volumetric scattering radiance for Screen-Space Crepuscular God Rays!"""
+        bolt = self._lightning_intensity(time_sec)
+        if self.stage_key == "dead_pool":
+            return glm.vec3(-0.4, 3.6, -12.0), (0.14, 0.48, 0.18)
+        if self.stage_key == "frost_shrine":
+            return glm.vec3(0.0, 3.1, -12.5), (0.18, 0.42, 0.56)
+        if self.stage_key == "sky_temple":
+            return glm.vec3(0.0, 2.65, -11.5), (0.34 + 0.35 * bolt, 0.38 + 0.42 * bolt, 0.58 + 0.52 * bolt)
+        return glm.vec3(0.0, 4.4, -15.0), (0.28 + 0.42 * bolt, 0.32 + 0.48 * bolt, 0.50 + 0.62 * bolt)
+
+    def draw_shadow_casters(self, shadow_shader, time_sec: float):
+        """Fast batched depth pass of stage columns, Torii gate, swinging hooks & rotating Raijin wheel!"""
+        shadow_shader.use()
+        ident = glm.mat4(1.0)
+        b = self.batches[self.stage_key]
+        shadow_shader.set_mat4("model", ident)
+        b["stone"].draw()
+        if "pillar" in b:
+            b["pillar"].draw()
+        if "metal" in b:
+            b["metal"].draw()
+        if "gold" in b:
+            b["gold"].draw()
+        if self.stage_key == "frost_shrine":
+            b["torii"].draw()
+            b["crystals"].draw()
+        elif self.stage_key == "sky_temple":
+            mw = glm.rotate(glm.translate(ident, glm.vec3(0.0, 2.65, -3.15)), math.radians(time_sec * 18.0), glm.vec3(0.0, 0.0, 1.0))
+            shadow_shader.set_mat4("model", mw)
+            b["raijin"].draw()
+        elif self.stage_key == "dead_pool":
+            for hi, hx in enumerate((-6.0, -3.6, -1.45, 1.45, 3.6, 6.0)):
+                hz = -2.05 if hi % 2 == 0 else -2.95
+                sway_ang = math.radians(8.5 * math.sin(time_sec * 1.55 + hi * 1.25))
+                mh = glm.rotate(glm.translate(ident, glm.vec3(hx, 4.65, hz)), sway_ang, glm.vec3(0.0, 0.0, 1.0))
+                shadow_shader.set_mat4("model", mh)
+                b["hook"].draw()
+
     def setup_lights(self, shader, time_sec, extra_lights=None, finish_him=False):
         shader.use()
+        shader.set_float("shaderTime", time_sec)
+        GL.glActiveTexture(GL.GL_TEXTURE4)
+        GL.glBindTexture(GL.GL_TEXTURE_CUBE_MAP, self.cubemaps[self.stage_key])
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+
         bolt = self._lightning_intensity(time_sec)
+        d_vec = self._dir_light_vector()
 
         if finish_him:
-            shader.set_vec3("dirLight.direction", 0.0, -0.48, 0.88)
+            shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
             shader.set_vec3("dirLight.ambient", 0.22, 0.09, 0.11)
             shader.set_vec3("dirLight.diffuse", 0.58, 0.22, 0.25)
             shader.set_vec3("dirLight.specular", 0.85, 0.35, 0.35)
             shader.set_vec3("fogColor", 0.10, 0.02, 0.03)
             shader.set_float("fogDensity", 0.022)
         elif self.stage_key == "dead_pool":
-            shader.set_vec3("dirLight.direction", 0.15, -0.62, 0.77)
+            shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
             shader.set_vec3("dirLight.ambient", 0.13, 0.22, 0.14)
-            shader.set_vec3("dirLight.diffuse", 0.30, 0.52, 0.32)
+            shader.set_vec3("dirLight.diffuse", 0.34, 0.58, 0.36)
             shader.set_vec3("dirLight.specular", 0.48, 0.88, 0.52)
             shader.set_vec3("fogColor", 0.03, 0.10, 0.04)
             shader.set_float("fogDensity", 0.025)
         elif self.stage_key == "frost_shrine":
-            shader.set_vec3("dirLight.direction", -0.18, -0.52, 0.83)
+            shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
             shader.set_vec3("dirLight.ambient", 0.20, 0.26, 0.36)
-            shader.set_vec3("dirLight.diffuse", 0.48, 0.64, 0.85)
+            shader.set_vec3("dirLight.diffuse", 0.52, 0.68, 0.88)
             shader.set_vec3("dirLight.specular", 0.85, 0.98, 1.18)
             shader.set_vec3("fogColor", 0.05, 0.11, 0.19)
             shader.set_float("fogDensity", 0.020)
         elif self.stage_key == "sky_temple":
-            shader.set_vec3("dirLight.direction", 0.14, -0.56, 0.81)
+            shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
             shader.set_vec3("dirLight.ambient", 0.22 + 0.16 * bolt, 0.23 + 0.20 * bolt, 0.36 + 0.30 * bolt)
-            shader.set_vec3("dirLight.diffuse", 0.56 + 0.55 * bolt, 0.58 + 0.65 * bolt, 0.86 + 0.88 * bolt)
+            shader.set_vec3("dirLight.diffuse", 0.58 + 0.55 * bolt, 0.60 + 0.65 * bolt, 0.88 + 0.88 * bolt)
             shader.set_vec3("dirLight.specular", 0.95 + 0.70 * bolt, 0.98 + 0.78 * bolt, 1.25 + 0.92 * bolt)
             shader.set_vec3("fogColor", 0.08 + 0.08 * bolt, 0.10 + 0.11 * bolt, 0.22 + 0.18 * bolt)
             shader.set_float("fogDensity", 0.018)
         else:  # the_pit
-            shader.set_vec3("dirLight.direction", 0.0, -0.48, 0.88)
+            shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
             shader.set_vec3("dirLight.ambient", 0.17 + 0.15 * bolt, 0.20 + 0.18 * bolt, 0.30 + 0.28 * bolt)
-            shader.set_vec3("dirLight.diffuse", 0.45 + 0.55 * bolt, 0.52 + 0.62 * bolt, 0.74 + 0.85 * bolt)
+            shader.set_vec3("dirLight.diffuse", 0.48 + 0.55 * bolt, 0.55 + 0.62 * bolt, 0.78 + 0.85 * bolt)
             shader.set_vec3("dirLight.specular", 0.75 + 0.70 * bolt, 0.85 + 0.75 * bolt, 1.08 + 0.90 * bolt)
             shader.set_vec3("fogColor", 0.04 + 0.08 * bolt, 0.04 + 0.09 * bolt, 0.09 + 0.16 * bolt)
             shader.set_float("fogDensity", 0.022)
@@ -628,10 +693,11 @@ class PitArena:
 
         spec_val = 2.05 if self.stage_key == "frost_shrine" else 1.55
         shiny_val = 88.0 if self.stage_key == "frost_shrine" else 64.0
+        env_r = 0.32 if self.stage_key == "frost_shrine" else (0.24 if self.stage_key == "sky_temple" else 0.16)
         self._bind_material(
             phong_shader, d_tex, s_tex, n_tex, norm_str=1.15,
             base=(1.0, 1.0, 1.0), spec_str=spec_val, shininess=shiny_val,
-            uv=(7.5, 1.8), alpha=deck_alpha
+            uv=(7.5, 1.8), alpha=deck_alpha, env_refl=env_r
         )
         self._draw_box(phong_shader, (0.0, -0.02, 0.0), (19.5, 0.04, 3.60))
 
@@ -753,7 +819,7 @@ class PitArena:
             self._bind_material(
                 phong_shader, self.metal_diff, self.metal_spec,
                 base=(0.95, 0.76, 0.28), spec_str=2.15, shininess=92.0,
-                emissive=(0.12, 0.09, 0.02), rim_col=(0.55, 0.85, 1.0), rim_str=0.32
+                emissive=(0.12, 0.09, 0.02), rim_col=(0.55, 0.85, 1.0), rim_str=0.32, env_refl=0.52
             )
             phong_shader.set_mat4("model", ident)
             b["gold"].draw()
@@ -850,7 +916,7 @@ class PitArena:
             self._bind_material(
                 phong_shader, self.ice_diff, self.ice_spec, None, 0.0,
                 base=(0.48, 0.90, 1.0), spec_str=2.2, shininess=96.0,
-                emissive=(0.12, 0.42, 0.68), rim_col=(0.65, 0.98, 1.0), rim_str=0.65, alpha=0.72
+                emissive=(0.12, 0.42, 0.68), rim_col=(0.65, 0.98, 1.0), rim_str=0.65, alpha=0.72, env_refl=0.55
             )
             phong_shader.set_mat4("model", ident)
             b["crystals"].draw()

@@ -806,6 +806,46 @@ class Framebuffer:
         GL.glEnable(GL.GL_DEPTH_TEST)
 
 
+class ShadowMapFBO:
+    """2048x2048 Hardware Depth-Only FBO for Real-Time Directional PCF Soft Shadow Mapping!"""
+
+    def __init__(self, size: int = 2048):
+        self.size = int(size)
+        self.fbo = GL.glGenFramebuffers(1)
+        self.depth_map = GL.glGenTextures(1)
+
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.depth_map)
+        GL.glTexImage2D.wrappedOperation(
+            GL.GL_TEXTURE_2D, 0, GL.GL_DEPTH_COMPONENT24, self.size, self.size, 0,
+            GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, ctypes.c_void_p(0)
+        )
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_BORDER)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_BORDER)
+        border = np.array([1.0, 1.0, 1.0, 1.0], dtype=np.float32)
+        GL.glTexParameterfv(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_BORDER_COLOR, border)
+
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
+        GL.glFramebufferTexture2D(
+            GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, GL.GL_TEXTURE_2D, self.depth_map, 0
+        )
+        GL.glDrawBuffer(GL.GL_NONE)
+        GL.glReadBuffer(GL.GL_NONE)
+        if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
+            raise RuntimeError("ShadowMapFBO is not complete!")
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+
+    def bind_for_writing(self):
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.fbo)
+        GL.glViewport(0, 0, self.size, self.size)
+        GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
+
+    def bind_texture(self, unit: int = 3):
+        GL.glActiveTexture(GL.GL_TEXTURE0 + unit)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.depth_map)
+
+
 # ===========================================================================
 # 6. Euler-Angle Free-Fly Camera (Lab 08 - for TA 360° Arena Inspection)
 # ===========================================================================

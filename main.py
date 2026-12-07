@@ -19,8 +19,11 @@ Press F5 in VS Code (or run `.venv\\Scripts\\python.exe main.py`).
                     Reptile Stealth Dash, Ermac Telekinetic Slam, Raiden Electric Fly!)
     T (L2 + R2)   = X-RAY BONE-BREAKER! (75 Meter - or during 'FINISH HIM!')
 
-=== TA VIVA & GRAPHICS DEBUG KEYS ===
-    B = Live Neural AI Bars  |  X = 3D Hitboxes  |  C = Free-Fly 3D Cam  |  V = 5 Shader Modes
+=== TA VIVA & REAL-TIME GRAPHICS LAB KEYS ===
+    F1 (or 9) = Toggle Live CG Pipeline Switchboard (1-6 toggles Shadows/Normals/IBL/SSAO/GodRays/HDR!)
+    P         = 3D Photo / Bullet-Time Freeze-Frame! (combine with C Free-Fly Cam to orbit frozen action!)
+    V (or F3) = Cycle 7 Shader Views (Lit, Wireframe, Normals, Spec+IBL, Depth, PCF Shadow Map, SSAO!)
+    B         = Live Neural AI Bars  |  X (or F2) = 3D Hitboxes  |  C = 360 Free-Fly 3D Camera
 """
 import math
 import os
@@ -35,22 +38,35 @@ from arena import STAGE_ROSTER, PitArena
 from audio import SoundManager
 from fighter import NINJA_ROSTER, CombatFXSystem, Fighter, FighterAssets, resolve_combat
 from gamepad import GamepadManager, merge_commands
-from glutils import Camera, Framebuffer, Shader, create_window, shader_path
+from glutils import Camera, Framebuffer, Shader, ShadowMapFBO, create_window, shader_path
 from hud import MENU_ITEMS, ArcadeHUD
 from make_resources import ensure_resources
 
 DEBUG_NAMES = [
-    "0: Full Lit Blinn-Phong + Specular Maps + Fog",
+    "0: Full Next-Gen Pipeline (PCF + IBL + SSAO + GodRays + ACES)",
     "1: Wireframe (GL_LINE)",
-    "2: World-Space Surface Normals",
-    "3: Specular Map & Highlights Only",
-    "4: Linearized Depth Buffer",
+    "2: Perturbed Normals (Cotangent TBN + Battle Scratches)",
+    "3: Specular & Schlick Cubemap IBL Reflections",
+    "4: Linearized Hardware Depth Buffer",
+    "5: 2048x2048 Poisson PCF Soft Shadow Map",
+    "6: Screen-Space Ambient Occlusion (SSAO) Buffer",
 ]
 
 debug_mode = 0
 show_hitboxes = False
 show_ai_brain = False
+show_gfx_lab = False
+photo_paused = False
 free_cam_enabled = False
+
+gfx_cfg = {
+    "shadows": True,
+    "normals": True,
+    "reflections": True,
+    "ssao": True,
+    "godrays": True,
+    "hdr": True,
+}
 
 # UI Screen State: "MODE_MENU" -> "CHAR_SELECT" -> "MAP_SELECT" -> "IN_MATCH"
 ui_screen = "MODE_MENU"
@@ -73,7 +89,7 @@ sound: SoundManager | None = None
 
 
 def key_callback(window, key, scancode, action, mods):
-    global debug_mode, show_hitboxes, show_ai_brain, free_cam_enabled
+    global debug_mode, show_hitboxes, show_ai_brain, show_gfx_lab, photo_paused, free_cam_enabled
     global ui_screen, menu_index, char_slot, p1_char_idx, p2_char_idx, stage_idx
     global ui_confirm_pressed, ui_back_pressed, ui_random_map
 
@@ -82,10 +98,26 @@ def key_callback(window, key, scancode, action, mods):
     if action != glfw.PRESS:
         return
 
-    # Global Audio Mute/Unmute ('0' key)
+    # Global Audio Mute/Unmute ('0' key) & Live CG Pipeline Lab ('F1' or '9' key - works on ANY screen!)
     if key == glfw.KEY_0 and sound is not None:
         sound.toggle_mute()
         return
+    if key in (glfw.KEY_F1, glfw.KEY_9):
+        show_gfx_lab = not show_gfx_lab
+        return
+    if show_gfx_lab or ui_screen == "IN_MATCH":
+        toggle_map = {
+            glfw.KEY_1: "shadows",
+            glfw.KEY_2: "normals",
+            glfw.KEY_3: "reflections",
+            glfw.KEY_4: "ssao",
+            glfw.KEY_5: "godrays",
+            glfw.KEY_6: "hdr",
+        }
+        if key in toggle_map:
+            k_name = toggle_map[key]
+            gfx_cfg[k_name] = not gfx_cfg[k_name]
+            return
 
     # --- Screen 1: Mode & Difficulty Menu ---
     if ui_screen == "MODE_MENU":
@@ -158,6 +190,8 @@ def key_callback(window, key, scancode, action, mods):
             sound.play("menu_move")
     elif key == glfw.KEY_B:
         show_ai_brain = not show_ai_brain
+    elif key == glfw.KEY_P:
+        photo_paused = not photo_paused
     elif key in (glfw.KEY_V, glfw.KEY_F3):
         debug_mode = (debug_mode + 1) % len(DEBUG_NAMES)
         print(f"[Shader Mode] {DEBUG_NAMES[debug_mode]}")
@@ -230,6 +264,7 @@ def main():
     GL.glEnable(GL.GL_DEPTH_TEST)
 
     phong = Shader(shader_path("phong_mk.vs"), shader_path("phong_mk.fs"))
+    shadow_shader = Shader(shader_path("shadow_depth.vs"), shader_path("shadow_depth.fs"))
     sky_shader = Shader(shader_path("skybox.vs"), shader_path("skybox.fs"))
     post_shader = Shader(shader_path("post_fbo.vs"), shader_path("post_fbo.fs"))
     hud_shader = Shader(shader_path("hud.vs"), shader_path("hud.fs"))
@@ -238,6 +273,8 @@ def main():
     phong.set_int("diffuseMap", 0)
     phong.set_int("specularMap", 1)
     phong.set_int("normalMap", 2)
+    phong.set_int("shadowMap", 3)
+    phong.set_int("envSkybox", 4)
     phong.set_vec4("clipPlane", 0.0, 1.0, 0.0, 10000.0)
     sky_shader.use()
     sky_shader.set_int("skybox", 0)
@@ -250,6 +287,7 @@ def main():
     fx = CombatFXSystem()
     hud = ArcadeHUD(hud_shader)
     pads = GamepadManager()
+    shadow_fbo = ShadowMapFBO(size=2048)
 
     p1 = Fighter(1, "SCORPION", "scorpion", start_x=-2.2, facing=1)
     p2 = Fighter(2, "SUB-ZERO", "subzero", start_x=2.2, facing=-1)
@@ -523,7 +561,9 @@ def main():
                 if callout_timer <= 0.0:
                     callout_text = ""
 
-            if hit_stop > 0.0:
+            if photo_paused:
+                sim_dt = 0.0
+            elif hit_stop > 0.0:
                 hit_stop = max(0.0, hit_stop - raw_dt)
                 sim_dt = 0.0
             elif xray_timer > 0.0:
@@ -751,25 +791,43 @@ def main():
         proj = glm.perspective(glm.radians(dyn_fov), max(fb_w, 1) / max(fb_h, 1), 0.1, 90.0)
         finish_him_fx = (round_state == "FINISH_HIM") and not in_menus
         is_xray = (xray_timer > 0.0) and (debug_mode == 0) and not in_menus
+        phong_debug = 0 if debug_mode == 6 else debug_mode
+        sim_clock = 0.0 if photo_paused else now
 
-        # --- Pass 1: HDR 3D World + Stencil Planar Wet-Stone Reflections into FBO ---
+        # --- Pass 0: 2048x2048 Directional Light-Space Shadow Map Pass (PCF Soft Shadows) ---
+        light_space = arena.get_light_space_matrix()
+        if gfx_cfg["shadows"] or debug_mode == 5:
+            shadow_fbo.bind_for_writing()
+            shadow_shader.use()
+            shadow_shader.set_mat4("lightSpaceMatrix", light_space)
+            arena.draw_shadow_casters(shadow_shader, now if not photo_paused else last_time)
+            p1.draw_shadow(shadow_shader, assets)
+            p2.draw_shadow(shadow_shader, assets)
+
+        # --- Pass 1: HDR 3D World + Stencil Planar Reflections + Cubemap IBL into FBO ---
         fbo.bind()
         GL.glClearColor(0.04, 0.04, 0.09, 1.0)
         GL.glClearStencil(0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT | GL.GL_STENCIL_BUFFER_BIT)
 
-        if debug_mode == 1:
+        if phong_debug == 1:
             GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_LINE)
 
+        shadow_fbo.bind_texture(3)
         phong.use()
         phong.set_mat4("projection", proj)
+        phong.set_mat4("lightSpaceMatrix", light_space)
         phong.set_vec3("viewPos", active_cam_pos)
-        phong.set_int("debugMode", debug_mode)
+        phong.set_int("debugMode", phong_debug)
+        phong.set_bool("enableShadows", gfx_cfg["shadows"] or debug_mode == 5)
+        phong.set_bool("enableNormalMaps", gfx_cfg["normals"])
+        phong.set_bool("enableIBL", gfx_cfg["reflections"])
         arena.setup_lights(phong, now, extra_lights=fx.active_point_lights(), finish_him=finish_him_fx)
 
         # Pass 1A: Stencil-Masked Real-Time Planar Reflections on Wet Bridge Deck (y = 0.0)
-        use_planar_refl = (debug_mode == 0) and (not is_xray)
+        use_planar_refl = (phong_debug == 0) and (not is_xray) and gfx_cfg["reflections"]
         if use_planar_refl:
+            phong.set_bool("enableShadows", False)
             GL.glEnable(GL.GL_STENCIL_TEST)
             GL.glStencilFunc(GL.GL_ALWAYS, 1, 0xFF)
             GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_REPLACE)
@@ -796,15 +854,16 @@ def main():
             phong.set_vec4("clipPlane", 0.0, 1.0, 0.0, 10000.0)
             GL.glDisable(GL.GL_STENCIL_TEST)
             GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
+            phong.set_bool("enableShadows", gfx_cfg["shadows"] or debug_mode == 5)
 
-        # Pass 1B: Main 3D Scene + Blended Wet-Stone Bridge + Contact Shadows + Battle Decals
+        # Pass 1B: Main 3D Scene + PCF Shadows + Cubemap IBL + Contact AO + Battle Decals
         phong.use()
         phong.set_mat4("view", view)
         if use_planar_refl:
             arena.draw_bridge_surface(phong, blend_reflection=True)
         arena.draw(phong, now, skip_top_surface=use_planar_refl)
 
-        if debug_mode == 0:
+        if phong_debug == 0:
             arena.draw_contact_shadows(phong, (p1, p2))
             fx.draw_decals(phong, assets)
 
@@ -812,18 +871,18 @@ def main():
         p2.draw(phong, assets, xray_active=is_xray)
         fx.draw(phong, assets)
 
-        if debug_mode == 1:
+        if phong_debug == 1:
             GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
 
         if show_hitboxes and not in_menus:
             p1.draw_debug_hitboxes(phong, assets)
             p2.draw_debug_hitboxes(phong, assets)
-            phong.set_int("debugMode", debug_mode)
+            phong.set_int("debugMode", phong_debug)
 
-        if debug_mode == 0:
+        if phong_debug == 0:
             arena.draw_skybox(sky_shader, view, proj, finish_him=finish_him_fx, time_sec=now)
 
-        # --- Pass 2: HDR FBO Post-Processing (Bloom + Shockwave Refraction + ACES Tone Mapping) ---
+        # --- Pass 2: FBO Post-Processing (SSAO + Volumetric God Rays + Bloom + Bokeh DoF + ACES) ---
         shock_uv = (0.5, 0.5)
         active_shock = -1.0
         if shock_elapsed >= 0.0 and shock_world is not None and not in_menus:
@@ -832,7 +891,17 @@ def main():
                 shock_uv = (float(clip.x / clip.w) * 0.5 + 0.5, float(clip.y / clip.w) * 0.5 + 0.5)
                 active_shock = shock_elapsed
 
-        # Cinematic Bokeh Depth-of-Field strength (crisp on Map Select; shallow bokeh on X-Ray, Intro & Char Select!)
+        # Project Stage Celestial Light Anchor into Screen UV for Radial Volumetric God Rays!
+        sun_world, ray_col = arena.celestial_godray_source(now)
+        sun_clip = proj * view * glm.vec4(sun_world.x, sun_world.y, sun_world.z, 1.0)
+        if sun_clip.w > 0.1 and debug_mode == 0:
+            sun_uv = (float(sun_clip.x / sun_clip.w) * 0.5 + 0.5, float(sun_clip.y / sun_clip.w) * 0.5 + 0.5)
+            in_front = 1.0 if (-0.45 <= sun_uv[0] <= 1.45 and -0.45 <= sun_uv[1] <= 1.45) else 0.0
+            eff_ray_col = (ray_col[0] * in_front, ray_col[1] * in_front, ray_col[2] * in_front)
+        else:
+            sun_uv = (0.5, 0.75)
+            eff_ray_col = (0.0, 0.0, 0.0)
+
         if debug_mode != 0 or ui_screen == "MAP_SELECT":
             dof_str = 0.0
         elif is_xray:
@@ -857,6 +926,12 @@ def main():
         post_shader.set_float("finishHimTint", 1.0 if finish_him_fx else 0.0)
         post_shader.set_float("dofStrength", dof_str)
         post_shader.set_float("focusDist", focal_d)
+        post_shader.set_bool("enableSSAO", gfx_cfg["ssao"] and debug_mode == 0)
+        post_shader.set_bool("enableGodRays", gfx_cfg["godrays"] and debug_mode == 0)
+        post_shader.set_bool("enablePostHDR", gfx_cfg["hdr"] or debug_mode != 0)
+        post_shader.set_int("postDebugMode", debug_mode)
+        post_shader.set_vec2("sunScreenPos", sun_uv[0], sun_uv[1])
+        post_shader.set_vec3("godRayColor", eff_ray_col[0], eff_ray_col[1], eff_ray_col[2])
         fbo.unbind_and_draw(post_shader)
 
         # --- Pass 3: 2D Orthographic UI ---
@@ -894,6 +969,10 @@ def main():
                 game_mode, ai_p2, show_ai_brain, sound.muted, now,
                 stage_name=arena.stage_info["name"],
             )
+
+        if show_gfx_lab:
+            cur_fps = 1.0 / max(raw_dt, 1e-4)
+            hud.draw_gfx_inspector_overlay(fb_w, fb_h, gfx_cfg, cur_fps, DEBUG_NAMES[debug_mode], photo_paused)
 
         glfw.swap_buffers(window)
         glfw.poll_events()
