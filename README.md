@@ -101,6 +101,11 @@ Supports **PS5 DualSense** and **PS4 DualShock 4** natively over USB or Bluetoot
 ### Player 2 — Local 2-Player Versus
 - **Keyboard (P2):** `Arrow Keys` (Move/Jump/Crouch), `Right Shift` (Block), `J` (3-Hit Jab Combo), `K` (Kick / `Down + K` Sweep), `U` (Uppercut), `I` (Elemental Orb), `L` (Signature Power), `Y` (Graphical Arcane Art), `O` (X-Ray Strike) — **or connect a second PS4/PS5 controller**.
 
+### Menus, Audio Mixer & Post-Match Options
+- **Main Menu:** Two-column tournament layout with mode/difficulty selection plus an **Audio & Volume Mixer** offering separate **Music (BGM)** and **General Sounds (SFX)** sliders (click/drag the bar or use `−` / `+`), a one-click mute toggle (`0`), and a **Resume Match** card.
+- **Controls Guide (`K` or click *Learn Controls*):** Full keyboard (P1/P2) and PS4/PS5 controller reference side by side, with combo tips and engine hotkeys.
+- **Match Over Screen:** When a match ends, choose **Restart Match** (instant rematch), **Pick New Characters** (back to fighter and arena select), or **Main Menu**, using the keyboard, mouse, or controller.
+
 ### Real-Time Graphics Pipeline & Inspection Hotkeys
 - **`F1` (or `9`):** Toggle **Live CG Pipeline Lab Switchboard** — press **`1`–`6`** to toggle *2048² PCF Shadows*, *Cotangent Normal Maps*, *Planar + Cubemap IBL Reflections*, *Spiral SSAO*, *Volumetric God Rays*, and *HDR Bloom + Bokeh DoF + ACES* on/off in real time.
 - **`P`:** Toggle **3D Bullet-Time Photo Freeze-Frame** (combine with **`C`** Free-Fly Camera to fly 360° around frozen lightning bolts, shatter sparks, and mid-air kicks).

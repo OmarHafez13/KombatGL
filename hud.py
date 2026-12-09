@@ -113,6 +113,9 @@ class ArcadeHUD:
 
         self._verts: list[float] = []
         self._menu_rects: list[tuple[float, float, float, float]] = []
+        self._menu_actions: dict[str, tuple[float, float, float, float]] = {}
+        self._controls_back_rect: tuple[float, float, float, float] | None = None
+        self._match_over_rects: list[tuple[float, float, float, float]] = []
         self._char_rects: list[tuple[float, float, float, float]] = []
         self._map_rects: list[tuple[float, float, float, float]] = []
 
@@ -550,14 +553,76 @@ class ArcadeHUD:
             self._text(bx + bw + 8, ry + 2, f"{int(round(hval*100)):2d}%", 1.15, l_col, shadow=False)
 
     # ------------------------------------------------------------------
-    # 2. Step 1: Mode & Difficulty Menu (Unified Tournament Style)
+    # 2. Step 1: Redesigned Tournament Main Menu (Modes + Volume + Controls)
     # ------------------------------------------------------------------
-    def draw_menu_overlay(self, width: int, height: int, selected_idx: int, has_active_match: bool, muted: bool, now: float, pad_status: str = ""):
+    @staticmethod
+    def _in_rect(mx: float, my: float, r: tuple[float, float, float, float]) -> bool:
+        return r[0] <= mx <= r[0] + r[2] and r[1] <= my <= r[1] + r[3]
+
+    def _draw_volume_slider(
+        self, x: float, y: float, w: float, label: str, vol: float,
+        muted: bool, accent: tuple[float, float, float], key_prefix: str,
+        mouse_pos: tuple[float, float],
+    ):
+        pct = 0 if muted else int(round(vol * 100))
+        mx, my = mouse_pos
+        self._text(x, y, label, 1.32, (0.86, 0.90, 0.98, 1.0), shadow=False)
+        val_txt = "MUTED" if muted else f"{pct:3d}%"
+        val_col = (0.98, 0.42, 0.36, 1.0) if muted else (*[min(1.0, c + 0.18) for c in accent], 1.0)
+        self._text(x + w - len(val_txt) * 6.0 * 1.32, y, val_txt, 1.32, val_col, shadow=False)
+
+        row_y = y + 22.0
+        btn_w, btn_h = 28.0, 24.0
+        minus_r = (x, row_y, btn_w, btn_h)
+        plus_r = (x + w - btn_w, row_y, btn_w, btn_h)
+        bar_x = x + btn_w + 10.0
+        bar_w = w - 2.0 * (btn_w + 10.0)
+        bar_r = (bar_x, row_y, bar_w, btn_h)
+
+        self._menu_actions[f"{key_prefix}_minus"] = minus_r
+        self._menu_actions[f"{key_prefix}_plus"] = plus_r
+        self._menu_actions[f"{key_prefix}_bar"] = bar_r
+
+        for br, sym in ((minus_r, "-"), (plus_r, "+")):
+            hov = self._in_rect(mx, my, br)
+            bg = (accent[0] * 0.36, accent[1] * 0.36, accent[2] * 0.36, 0.96) if hov else (0.12, 0.14, 0.22, 0.94)
+            self._rect(*br, bg)
+            self._border(*br, 1.5 if hov else 1.1, (*accent, 0.98 if hov else 0.60))
+            self._text_centered(br[0] + br[2] * 0.5, br[1] + 5.0, sym, 1.8, (0.98, 0.98, 1.0, 1.0), shadow=False)
+
+        # Slider track + gradient fill + crisp thumb knob
+        track_y = row_y + 6.0
+        track_h = 12.0
+        self._rect(bar_x, track_y, bar_w, track_h, (0.09, 0.10, 0.16, 0.96))
+        self._border(bar_x, track_y, bar_w, track_h, 1.0, (0.34, 0.38, 0.54, 0.9))
+        eff_vol = 0.0 if muted else max(0.0, min(1.0, vol))
+        fill_w = bar_w * eff_vol
+        if fill_w > 1.0:
+            self._rect_vgrad(
+                bar_x + 1, track_y + 1, max(0.0, fill_w - 2), track_h - 2,
+                (*[min(1.0, c + 0.22) for c in accent], 1.0),
+                (*accent, 0.92),
+            )
+        knob_x = bar_x + fill_w - 5.0
+        knob_x = max(bar_x - 2.0, min(bar_x + bar_w - 8.0, knob_x))
+        knob_hov = self._in_rect(mx, my, bar_r)
+        self._rect(knob_x, row_y + 2.0, 10.0, 20.0, (1.0, 0.96, 0.80, 1.0) if knob_hov else (0.92, 0.94, 0.98, 0.96))
+        self._border(knob_x, row_y + 2.0, 10.0, 20.0, 1.2, (*accent, 1.0))
+
+    def draw_menu_overlay(
+        self, width: int, height: int, selected_idx: int,
+        has_active_match: bool, muted: bool, now: float,
+        pad_status: str = "", bgm_vol: float = 0.70, sfx_vol: float = 0.85,
+        mouse_pos: tuple[float, float] = (-1.0, -1.0),
+    ):
         self._begin()
         self._menu_rects.clear()
-        self._rect(0, 86, width, height - 114, (0.02, 0.02, 0.06, 0.55))
+        self._menu_actions.clear()
+        mx, my = mouse_pos
 
-        sub = "SELECT TOURNAMENT MODE & AI DIFFICULTY"
+        self._rect(0, 86, width, height - 114, (0.02, 0.02, 0.06, 0.58))
+
+        sub = "SELECT TOURNAMENT MODE, CONTROLS & AUDIO MIX"
         if pad_status:
             sub += f"   |   {pad_status}"
         self._draw_stepper_header(
@@ -566,38 +631,324 @@ class ArcadeHUD:
             sub_col=(0.45, 0.96, 0.65, 1.0) if pad_status else (0.86, 0.88, 0.96, 1.0),
         )
 
-        panel_w = min(690.0, width * 0.86)
-        panel_h = 376.0
-        px = (width - panel_w) * 0.5
-        py = max(112.0, (height - panel_h) * 0.5 + 22.0)
-        self._ornate_panel(px, py, panel_w, panel_h, (0.92, 0.72, 0.20), active=True, alpha=0.92)
+        # Two-column tournament layout: Left = Mode Select (62%), Right = Audio & Controls Dock (34%)
+        margin_x = max(28.0, width * 0.036)
+        gap_x = 22.0
+        total_w = width - 2.0 * margin_x
+        right_w = max(340.0, min(410.0, total_w * 0.34))
+        left_w = total_w - right_w - gap_x
+        top_y = 114.0
+        panel_h = min(524.0, height - top_y - 46.0)
 
-        item_w, item_h = panel_w - 56.0, 56.0
-        start_y = py + 24.0
+        # --- LEFT PANEL: Mode & Difficulty Selector ---
+        self._ornate_panel(margin_x, top_y, left_w, panel_h, (0.94, 0.72, 0.20), active=True, alpha=0.92)
+        self._rect(margin_x + 16, top_y + 14, left_w - 32, 24, (0.28, 0.16, 0.05, 0.85))
+        self._text(margin_x + 26, top_y + 20, "CHOOSE KOMBAT MODE & AI DIFFICULTY", 1.48, (1.0, 0.88, 0.36, 1.0), shadow=False)
+
+        mode_badges = [
+            ("NOVICE",   (0.26, 0.84, 0.48)),
+            ("BALANCED", (0.26, 0.78, 1.00)),
+            ("ADAPTIVE", (1.00, 0.52, 0.18)),
+            ("2P COUCH", (0.86, 0.42, 1.00)),
+            ("AI CLASH", (0.35, 0.94, 0.86)),
+        ]
+        item_w = left_w - 40.0
+        avail_h = panel_h - 64.0
+        row_step = avail_h / len(MENU_ITEMS)
+        item_h = min(74.0, row_step - 10.0)
+        start_y = top_y + 50.0
+
         for idx, (_, title, desc) in enumerate(MENU_ITEMS):
-            ix, iy = px + 28.0, start_y + idx * 66.0
+            ix, iy = margin_x + 20.0, start_y + idx * row_step
             self._menu_rects.append((ix, iy, item_w, item_h))
+            b_lbl, b_col = mode_badges[idx % len(mode_badges)]
 
             if idx == selected_idx:
-                pulse = 0.82 + 0.18 * math.sin(now * 8.0)
-                self._rect_vgrad(ix, iy, item_w, item_h, (0.44 * pulse, 0.18 * pulse, 0.06, 0.96), (0.22 * pulse, 0.08 * pulse, 0.04, 0.96))
-                self._border(ix, iy, item_w, item_h, 2.5, (1.0, 0.82, 0.22, 1.0))
+                pulse = 0.84 + 0.16 * math.sin(now * 7.5)
+                self._rect_vgrad(ix, iy, item_w, item_h, (0.42 * pulse, 0.18 * pulse, 0.06, 0.96), (0.20 * pulse, 0.08 * pulse, 0.04, 0.96))
+                self._border(ix, iy, item_w, item_h, 2.5, (1.0, 0.82, 0.24, 1.0))
                 self._diamond(ix + 16, iy + item_h * 0.5, 5.5, 5.5, (1.0, 0.88, 0.28, 1.0))
-                t_col = (1.0, 0.94, 0.42, 1.0)
+                t_col = (1.0, 0.95, 0.46, 1.0)
             else:
-                self._rect(ix, iy, item_w, item_h, (0.10, 0.11, 0.18, 0.86))
-                self._border(ix, iy, item_w, item_h, 1.2, (0.30, 0.33, 0.46, 0.85))
-                t_col = (0.84, 0.87, 0.94, 1.0)
+                self._rect(ix, iy, item_w, item_h, (0.09, 0.10, 0.17, 0.88))
+                self._border(ix, iy, item_w, item_h, 1.2, (0.28, 0.32, 0.46, 0.85))
+                t_col = (0.86, 0.89, 0.96, 1.0)
 
-            self._text(ix + 30, iy + 10, title, 2.0, t_col)
-            self._text(ix + 30, iy + 34, desc, 1.32, (0.68, 0.75, 0.88, 0.95), shadow=False)
+            self._text(ix + 30, iy + 13, title, 1.88, t_col)
+            self._text(ix + 30, iy + 40, desc, 1.24, (0.70, 0.77, 0.90, 0.95), shadow=False)
 
-        snd_str = "MUTED" if muted else "BALANCED"
-        foot = f"UP/DOWN OR MOUSE   |   ENTER/CROSS = NEXT   |   [0] BGM: {snd_str}"
+            # Difficulty / Mode Pill Badge on right edge
+            bw, bh = 88.0, 22.0
+            bx, by = ix + item_w - bw - 12.0, iy + 11.0
+            self._rect(bx, by, bw, bh, (b_col[0] * 0.24, b_col[1] * 0.24, b_col[2] * 0.24, 0.95))
+            self._border(bx, by, bw, bh, 1.2, (*b_col, 0.92))
+            self._text_centered(bx + bw * 0.5, by + 6.0, b_lbl, 1.18, (*[min(1.0, c + 0.18) for c in b_col], 1.0), shadow=False)
+
+        # --- RIGHT COLUMN: Audio Mixer + Controls Guide + Resume Dock ---
+        rx = margin_x + left_w + gap_x
+
+        # Card 1: Audio & Volume Mixer
+        audio_h = 252.0
+        self._ornate_panel(rx, top_y, right_w, audio_h, (0.30, 0.84, 1.0), active=True, alpha=0.92)
+        self._rect(rx + 14, top_y + 14, right_w - 28, 24, (0.08, 0.22, 0.30, 0.90))
+        self._text(rx + 24, top_y + 20, "AUDIO & VOLUME MIXER", 1.44, (0.42, 0.95, 1.0, 1.0), shadow=False)
+
+        self._draw_volume_slider(
+            rx + 18, top_y + 52, right_w - 36,
+            "MUSIC VOLUME (BGM)", bgm_vol, muted, (0.98, 0.72, 0.18), "bgm", mouse_pos,
+        )
+        self._draw_volume_slider(
+            rx + 18, top_y + 118, right_w - 36,
+            "GENERAL SOUNDS (SFX)", sfx_vol, muted, (0.28, 0.86, 1.0), "sfx", mouse_pos,
+        )
+
+        mute_r = (rx + 18, top_y + 190, right_w - 36, 40)
+        self._menu_actions["mute_btn"] = mute_r
+        m_hov = self._in_rect(mx, my, mute_r)
+        if muted:
+            m_bg = (0.48, 0.12, 0.14, 0.96) if m_hov else (0.34, 0.09, 0.11, 0.94)
+            m_bd = (1.0, 0.36, 0.32, 1.0)
+            m_txt = "[0] AUDIO MUTED  -  CLICK TO UNMUTE"
+            m_tc = (1.0, 0.78, 0.74, 1.0)
+        else:
+            m_bg = (0.12, 0.34, 0.22, 0.96) if m_hov else (0.08, 0.24, 0.16, 0.94)
+            m_bd = (0.36, 0.96, 0.58, 1.0)
+            m_txt = "[0] AUDIO ACTIVE  -  CLICK TO MUTE"
+            m_tc = (0.76, 1.0, 0.84, 1.0)
+        self._rect(*mute_r, m_bg)
+        self._border(*mute_r, 1.8 if m_hov else 1.2, m_bd)
+        self._text_centered(mute_r[0] + mute_r[2] * 0.5, mute_r[1] + 14.0, m_txt, 1.24, m_tc, shadow=False)
+
+        # Card 2: Learn Controls Button Card
+        ctrl_y = top_y + audio_h + 16.0
+        ctrl_h = 152.0
+        ctrl_r = (rx, ctrl_y, right_w, ctrl_h)
+        self._menu_actions["controls_btn"] = ctrl_r
+        c_hov = self._in_rect(mx, my, ctrl_r)
+        self._ornate_panel(rx, ctrl_y, right_w, ctrl_h, (1.0, 0.76, 0.22), active=c_hov, alpha=0.94)
+        self._rect(rx + 14, ctrl_y + 14, right_w - 28, 24, (0.30, 0.20, 0.06, 0.90))
+        self._text(rx + 24, ctrl_y + 20, "LEARN CONTROLS  [K]", 1.44, (1.0, 0.90, 0.42, 1.0), shadow=False)
+        self._text(rx + 18, ctrl_y + 48, "KEYBOARD (P1/P2) & PS4/PS5 GUIDE", 1.22, (0.88, 0.91, 0.98, 1.0), shadow=False)
+        self._text(rx + 18, ctrl_y + 70, "COMBOS, SPECIALS, ARCANE & X-RAY", 1.14, (0.68, 0.76, 0.90, 0.95), shadow=False)
+
+        cta_r = (rx + 18, ctrl_y + 98, right_w - 36, 36)
+        self._rect_vgrad(
+            cta_r[0], cta_r[1], cta_r[2], cta_r[3],
+            (0.46, 0.24, 0.06, 0.98) if c_hov else (0.28, 0.14, 0.05, 0.95),
+            (0.24, 0.10, 0.04, 0.98) if c_hov else (0.16, 0.08, 0.04, 0.95),
+        )
+        self._border(*cta_r, 2.0 if c_hov else 1.3, (1.0, 0.84, 0.28, 1.0))
+        self._text_centered(cta_r[0] + cta_r[2] * 0.5, cta_r[1] + 12.0, "OPEN CONTROLS GUIDE  ->", 1.36, (1.0, 0.94, 0.48, 1.0), shadow=False)
+
+        # Card 3: Resume Match (if active) OR Quick Pro Tips
+        bot_y = ctrl_y + ctrl_h + 16.0
+        bot_h = max(78.0, (top_y + panel_h) - bot_y)
         if has_active_match:
-            foot += "   |   [TAB] RESUME MATCH"
-        self._draw_footer_bar(width, height, foot)
+            res_r = (rx, bot_y, right_w, bot_h)
+            self._menu_actions["resume_btn"] = res_r
+            r_hov = self._in_rect(mx, my, res_r)
+            self._ornate_panel(rx, bot_y, right_w, bot_h, (0.30, 0.95, 0.55), active=r_hov, alpha=0.94)
+            self._text_centered(rx + right_w * 0.5, bot_y + bot_h * 0.30, "RESUME ACTIVE MATCH  [TAB]", 1.54, (0.48, 1.0, 0.68, 1.0))
+            self._text_centered(rx + right_w * 0.5, bot_y + bot_h * 0.62, "RETURN DIRECTLY TO YOUR CURRENT FIGHT", 1.10, (0.76, 0.92, 0.82, 0.92), shadow=False)
+        else:
+            self._ornate_panel(rx, bot_y, right_w, bot_h, (0.45, 0.55, 0.78), active=False, alpha=0.88)
+            self._text_centered(rx + right_w * 0.5, bot_y + 18, "PRESS [ENTER] TO PICK YOUR FIGHTER", 1.24, (0.94, 0.90, 0.62, 1.0), shadow=False)
+            self._text_centered(rx + right_w * 0.5, bot_y + 44, "[F1] CG LAB   |   [B] AI RADAR   |   [P] PHOTO", 1.08, (0.70, 0.78, 0.92, 0.95), shadow=False)
 
+        foot = "UP/DOWN + ENTER = PICK FIGHTERS   |   [K] CONTROLS GUIDE   |   CLICK SLIDERS = VOLUME   |   [0] MUTE"
+        if has_active_match:
+            foot += "   |   [TAB] RESUME"
+        self._draw_footer_bar(width, height, foot)
+        self._flush(width, height)
+
+    # ------------------------------------------------------------------
+    # 2B. Dedicated Controls Guide Screen (Keyboard P1/P2 & PS4/PS5)
+    # ------------------------------------------------------------------
+    def _draw_keycap_row(
+        self, x: float, y: float, w: float, key_lbl: str, action_lbl: str,
+        accent: tuple[float, float, float], badge_w: float = 152.0,
+    ):
+        self._rect(x, y, badge_w, 26.0, (accent[0] * 0.22, accent[1] * 0.22, accent[2] * 0.22, 0.96))
+        self._border(x, y, badge_w, 26.0, 1.3, (*accent, 0.92))
+        self._text_centered(x + badge_w * 0.5, y + 7.5, key_lbl, 1.26, (*[min(1.0, c + 0.24) for c in accent], 1.0), shadow=False)
+        self._text(x + badge_w + 14.0, y + 7.5, action_lbl, 1.26, (0.90, 0.93, 0.98, 1.0), shadow=False)
+        self._rect(x, y + 31.0, w, 1.0, (0.28, 0.32, 0.44, 0.40))
+
+    def draw_controls_overlay(
+        self, width: int, height: int, now: float,
+        pad_status: str = "", mouse_pos: tuple[float, float] = (-1.0, -1.0),
+    ):
+        self._begin()
+        mx, my = mouse_pos
+        self._rect(0, 0, width, height, (0.02, 0.02, 0.06, 0.74))
+
+        # Top Title Header
+        self._rect_vgrad(0, 0, width, 92, (0.04, 0.04, 0.09, 0.96), (0.02, 0.02, 0.05, 0.88))
+        self._rect(0, 90, width, 2, (0.94, 0.72, 0.20, 0.9))
+        self._text_centered(width * 0.5, 16, "KOMBAT CONTROLS GUIDE", 3.1, (1.0, 0.84, 0.24, 1.0))
+        sub = "MASTER KEYBOARD (P1 / P2) & PS4 / PS5 CONTROLLER MOVES"
+        if pad_status:
+            sub += f"   |   {pad_status}"
+        self._text_centered(width * 0.5, 62, sub, 1.38, (0.45, 0.96, 0.65, 1.0) if pad_status else (0.82, 0.88, 0.96, 1.0), shadow=False)
+
+        margin_x = max(32.0, width * 0.035)
+        gap_x = 24.0
+        col_w = (width - 2.0 * margin_x - gap_x) * 0.5
+        top_y = 108.0
+        card_h = min(444.0, height - 246.0)
+
+        # --- LEFT CARD: KEYBOARD CONTROLS ---
+        kb_acc = (0.98, 0.76, 0.22)
+        self._ornate_panel(margin_x, top_y, col_w, card_h, kb_acc, active=True, alpha=0.94)
+        self._rect(margin_x + 14, top_y + 12, col_w - 28, 26, (0.30, 0.20, 0.06, 0.92))
+        self._text(margin_x + 24, top_y + 19, "KEYBOARD CONTROLS  (PLAYER 1)", 1.50, (1.0, 0.90, 0.42, 1.0), shadow=False)
+
+        kb_rows = [
+            ("A / D  |  W / S", "WALK  |  JUMP & CROUCH (DUCKS HIGHS)"),
+            ("LEFT SHIFT",      "GUARD (+ S FOR LOW CROUCH BLOCK)"),
+            ("F  ->  F  ->  F", "3-HIT KOMBO (JAB, CROSS, TORNADO)"),
+            ("G  |  S + G",     "ROUNDHOUSE KICK  |  LOW LEG SWEEP"),
+            ("R  OR  S + F",    "RISING UPPERCUT (ANTI-AIR / FATALITY)"),
+            ("H  (30 METER)",   "ELEMENTAL PROJECTILE ORB"),
+            ("E  (25 METER)",   "SIGNATURE (SPEAR/SLIDE/FLY/SLAM)"),
+            ("Q  (28 METER)",   "GRAPHICAL ARCANE ART (AOE FINISHER)"),
+            ("T  (75 METER)",   "X-RAY BONE-BREAKER (OR FINISH HIM!)"),
+        ]
+        row_h = min(37.5, (card_h - 86.0) / len(kb_rows))
+        for ri, (k_txt, a_txt) in enumerate(kb_rows):
+            self._draw_keycap_row(margin_x + 18, top_y + 48 + ri * row_h, col_w - 36, k_txt, a_txt, kb_acc, badge_w=162.0)
+
+        self._rect(margin_x + 14, top_y + card_h - 34, col_w - 28, 22, (0.14, 0.12, 0.08, 0.94))
+        self._text_centered(
+            margin_x + col_w * 0.5, top_y + card_h - 28,
+            "P2 VERSUS: ARROWS + R-SHIFT + J/K/U/I/L/Y/O",
+            1.14, (0.96, 0.86, 0.50, 1.0), shadow=False,
+        )
+
+        # --- RIGHT CARD: PS4 & PS5 CONTROLLER ---
+        pad_x = margin_x + col_w + gap_x
+        pad_acc = (0.30, 0.86, 1.0)
+        self._ornate_panel(pad_x, top_y, col_w, card_h, pad_acc, active=True, alpha=0.94)
+        self._rect(pad_x + 14, top_y + 12, col_w - 28, 26, (0.08, 0.22, 0.30, 0.92))
+        self._text(pad_x + 24, top_y + 19, "PS4 & PS5 CONTROLLER  (DUALSENSE)", 1.50, (0.45, 0.96, 1.0, 1.0), shadow=False)
+
+        pad_rows = [
+            ("D-PAD / L-STICK", "MOVE, JUMP, CROUCH & MENU NAVIGATE"),
+            ("R2 TRIGGER",      "GUARD (+ DOWN FOR LOW CROUCH BLOCK)"),
+            ("SQUARE  X 3",     "3-HIT KOMBO (JAB, CROSS, TORNADO)"),
+            ("CROSS  |  DN+X",  "ROUNDHOUSE KICK  |  LOW LEG SWEEP"),
+            ("TRIANGLE",        "RISING UPPERCUT (ANTI-AIR / FATALITY)"),
+            ("CIRCLE (30 MTR)", "ELEMENTAL PROJECTILE ORB / BACK"),
+            ("R1 BUMPER",       "SIGNATURE (SPEAR/SLIDE/FLY/SLAM)"),
+            ("L1 BUMPER",       "GRAPHICAL ARCANE ART (AOE FINISHER)"),
+            ("L2 + R2",         "X-RAY BONE-BREAKER (75M / FINISHER)"),
+        ]
+        for ri, (k_txt, a_txt) in enumerate(pad_rows):
+            self._draw_keycap_row(pad_x + 18, top_y + 48 + ri * row_h, col_w - 36, k_txt, a_txt, pad_acc, badge_w=162.0)
+
+        self._rect(pad_x + 14, top_y + card_h - 34, col_w - 28, 22, (0.07, 0.14, 0.20, 0.94))
+        self._text_centered(
+            pad_x + col_w * 0.5, top_y + card_h - 28,
+            "OPTIONS = MENU   |   SHARE/CREATE = AI RADAR   |   USB & BT",
+            1.14, (0.58, 0.94, 1.0, 1.0), shadow=False,
+        )
+
+        # --- BOTTOM PRO TIPS & ENGINE HOTKEYS BAR + BACK BUTTON ---
+        tip_y = top_y + card_h + 14.0
+        tip_h = 84.0
+        back_w = 248.0
+        tip_w = width - 2.0 * margin_x - back_w - 18.0
+        self._ornate_panel(margin_x, tip_y, tip_w, tip_h, (0.36, 0.92, 0.62), active=False, alpha=0.92)
+        self._text(margin_x + 18, tip_y + 14, "PRO COMBO TIP: CANCEL JAB->CROSS INTO [E] SIGNATURE, [Q] ARCANE OR [T] X-RAY ON HIT!", 1.24, (0.48, 1.0, 0.70, 1.0), shadow=False)
+        self._text(margin_x + 18, tip_y + 38, "JUMP-IN KICK LINKS DIRECTLY INTO GROUND COMBOS!  PRESS [M] OR [TAB] ANYTIME FOR VOLUME.", 1.16, (0.86, 0.92, 0.98, 0.95), shadow=False)
+        self._text(margin_x + 18, tip_y + 60, "[F1/9] CG LAB   |   [P] 3D PHOTO FREEZE   |   [V] 7 SHADERS   |   [B] AI RADAR   |   [X] HITBOX   |   [C] 3D CAM", 1.08, (0.70, 0.80, 0.94, 0.92), shadow=False)
+
+        back_r = (margin_x + tip_w + 18.0, tip_y, back_w, tip_h)
+        self._controls_back_rect = back_r
+        b_hov = self._in_rect(mx, my, back_r)
+        pulse = 0.86 + 0.14 * math.sin(now * 6.5)
+        self._ornate_panel(back_r[0], back_r[1], back_r[2], back_r[3], (1.0, 0.82, 0.24), active=b_hov, alpha=0.96)
+        if b_hov:
+            self._rect_vgrad(back_r[0] + 4, back_r[1] + 4, back_r[2] - 8, back_r[3] - 8, (0.42 * pulse, 0.20 * pulse, 0.06, 0.95), (0.20, 0.08, 0.04, 0.95))
+        self._text_centered(back_r[0] + back_r[2] * 0.5, back_r[1] + 24, "<- BACK TO MENU", 1.72, (1.0, 0.94, 0.44, 1.0))
+        self._text_centered(back_r[0] + back_r[2] * 0.5, back_r[1] + 54, "[ESC / BACKSPACE / CIRCLE]", 1.12, (0.82, 0.86, 0.94, 0.92), shadow=False)
+
+        self._draw_footer_bar(width, height, "PRESS [ESC], [BACKSPACE], [K], [CIRCLE] OR CLICK 'BACK TO MENU' TO RETURN")
+        self._flush(width, height)
+
+    # ------------------------------------------------------------------
+    # 2C. Post-Match Victory & Options Screen (Restart / New Fighters / Menu)
+    # ------------------------------------------------------------------
+    def draw_match_over_overlay(
+        self, width: int, height: int,
+        winner_name: str, winner_color: tuple[float, float, float],
+        p1_name: str, p1_wins: int, p2_name: str, p2_wins: int,
+        stage_name: str, fatality_scored: bool, finisher_banner: str,
+        selected_idx: int, now: float, mouse_pos: tuple[float, float] = (-1.0, -1.0),
+    ):
+        self._begin()
+        self._match_over_rects.clear()
+        mx, my = mouse_pos
+
+        self._rect(0, 0, width, height, (0.02, 0.02, 0.05, 0.56))
+
+        pw, ph = min(590.0, width * 0.82), 426.0
+        px = (width - pw) * 0.5
+        py = (height - ph) * 0.5 - 8.0
+        acc = (0.98, 0.24, 0.18) if fatality_scored else winner_color
+        self._ornate_panel(px, py, pw, ph, acc, active=True, alpha=0.94)
+
+        # Top Victory / Fatality Ribbon
+        badge_txt = finisher_banner if fatality_scored else "MATCH COMPLETE"
+        badge_bg = (0.48, 0.06, 0.06, 0.96) if fatality_scored else (acc[0] * 0.28, acc[1] * 0.28, acc[2] * 0.28, 0.96)
+        self._rect(px + 24, py + 18, pw - 48, 28, badge_bg)
+        self._border(px + 24, py + 18, pw - 48, 28, 1.4, (*acc, 0.95))
+        self._text_centered(px + pw * 0.5, py + 25, badge_txt, 1.56, (1.0, 0.88, 0.36, 1.0) if not fatality_scored else (1.0, 0.42, 0.36, 1.0))
+
+        self._text_centered(
+            px + pw * 0.5, py + 62,
+            f"{winner_name} WINS THE MATCH!",
+            2.75, (*[min(1.0, c + 0.26) for c in winner_color], 1.0),
+        )
+        self._text_centered(
+            px + pw * 0.5, py + 104,
+            f"{p1_name}  {p1_wins}  -  {p2_wins}  {p2_name}   |   {stage_name}",
+            1.38, (0.86, 0.90, 0.98, 0.96), shadow=False,
+        )
+        self._rect(px + 28, py + 132, pw - 56, 1.5, (*acc, 0.55))
+
+        options = [
+            ("RESTART MATCH",       "Instant rematch with current fighters & arena",      (0.32, 0.92, 0.56)),
+            ("PICK NEW CHARACTERS", "Choose new warriors & battle arena",                 (0.30, 0.84, 1.00)),
+            ("MAIN MENU",           "Return to mode select, controls & audio settings",   (1.00, 0.76, 0.22)),
+        ]
+        btn_w = pw - 68.0
+        btn_h = 72.0
+        start_y = py + 150.0
+        for idx, (title, desc, bcol) in enumerate(options):
+            bx, by = px + 34.0, start_y + idx * 84.0
+            r = (bx, by, btn_w, btn_h)
+            self._match_over_rects.append(r)
+            is_sel = (idx == selected_idx) or self._in_rect(mx, my, r)
+            if idx == selected_idx:
+                pulse = 0.84 + 0.16 * math.sin(now * 8.0)
+                self._rect_vgrad(
+                    bx, by, btn_w, btn_h,
+                    (bcol[0] * 0.36 * pulse, bcol[1] * 0.36 * pulse, bcol[2] * 0.36 * pulse, 0.96),
+                    (bcol[0] * 0.16 * pulse, bcol[1] * 0.16 * pulse, bcol[2] * 0.16 * pulse, 0.96),
+                )
+                self._border(bx, by, btn_w, btn_h, 2.5, (*bcol, 1.0))
+                self._diamond(bx + 18, by + btn_h * 0.5, 5.5, 5.5, (*bcol, 1.0))
+                t_col = (1.0, 0.96, 0.62, 1.0)
+            else:
+                self._rect(bx, by, btn_w, btn_h, (0.10, 0.11, 0.18, 0.90))
+                self._border(bx, by, btn_w, btn_h, 1.3, (*bcol, 0.65 if is_sel else 0.42))
+                t_col = (0.88, 0.90, 0.96, 1.0)
+
+            self._text(bx + 34, by + 14, title, 2.05, t_col)
+            self._text(bx + 34, by + 44, desc, 1.24, (0.72, 0.79, 0.92, 0.95), shadow=False)
+
+        self._draw_footer_bar(width, height, "UP/DOWN OR MOUSE   |   ENTER / CROSS / CLICK = SELECT   |   [0] MUTE AUDIO")
         self._flush(width, height)
 
     # ------------------------------------------------------------------
@@ -792,6 +1143,26 @@ class ArcadeHUD:
 
     def hit_test_menu(self, mx: float, my: float) -> int | None:
         for idx, (rx, ry, rw, rh) in enumerate(self._menu_rects):
+            if rx <= mx <= rx + rw and ry <= my <= ry + rh:
+                return idx
+        return None
+
+    def hit_test_menu_action(self, mx: float, my: float) -> tuple[str, float | None] | None:
+        for name, (rx, ry, rw, rh) in self._menu_actions.items():
+            if rx <= mx <= rx + rw and ry <= my <= ry + rh:
+                if name.endswith("_bar"):
+                    ratio = max(0.0, min(1.0, (mx - rx) / max(rw, 1.0)))
+                    return (name, ratio)
+                return (name, None)
+        return None
+
+    def hit_test_controls_back(self, mx: float, my: float) -> bool:
+        if self._controls_back_rect is None:
+            return False
+        return self._in_rect(mx, my, self._controls_back_rect)
+
+    def hit_test_match_over(self, mx: float, my: float) -> int | None:
+        for idx, (rx, ry, rw, rh) in enumerate(self._match_over_rects):
             if rx <= mx <= rx + rw and ry <= my <= ry + rh:
                 return idx
         return None

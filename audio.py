@@ -324,16 +324,51 @@ def ensure_audio_files():
 
 
 # ===========================================================================
-# 2. Non-Blocking Multi-Channel Windows MCI Audio Thread
+# 2. Non-Blocking Multi-Channel Windows MCI Audio Thread (Independent BGM & SFX Volume)
 # ===========================================================================
-class SoundManager:
-    """Plays looping BGM + up to 6 simultaneous SFX channels with zero FPS cost."""
+_VOL_CACHE_DIR = os.path.join(tempfile.gettempdir(), "kombatgl_vol_cache")
 
-    def __init__(self, enabled: bool = True):
+
+def _get_scaled_wav(src_path: str, volume: float) -> str:
+    """Returns a cached PCM-scaled copy of `src_path` quantized to 5% volume steps."""
+    pct = int(round(max(0.0, min(1.0, volume)) * 20)) * 5
+    if pct >= 100:
+        return src_path
+    os.makedirs(_VOL_CACHE_DIR, exist_ok=True)
+    base = os.path.splitext(os.path.basename(src_path))[0]
+    out_path = os.path.join(_VOL_CACHE_DIR, f"{base}_v{pct:03d}.wav")
+    if os.path.exists(out_path) and os.path.getmtime(out_path) >= os.path.getmtime(src_path):
+        return out_path
+    try:
+        gain = pct / 100.0
+        with wave.open(src_path, "rb") as src, wave.open(out_path, "wb") as dst:
+            params = src.getparams()
+            dst.setparams(params)
+            if params.sampwidth == 2:
+                while True:
+                    chunk = src.readframes(65536)
+                    if not chunk:
+                        break
+                    arr = np.frombuffer(chunk, dtype=np.int16)
+                    scaled = np.clip(arr.astype(np.float32) * gain, -32768.0, 32767.0).astype(np.int16)
+                    dst.writeframes(scaled.tobytes())
+            else:
+                return src_path
+        return out_path
+    except Exception:
+        return src_path
+
+
+class SoundManager:
+    """Plays looping BGM + up to 6 simultaneous SFX channels with independent volume sliders."""
+
+    def __init__(self, enabled: bool = True, bgm_volume: float = 0.70, sfx_volume: float = 0.85):
         ensure_audio_files()
         hidden = os.environ.get("KOMBAT_HIDDEN", "") not in ("", "0")
         self.supported = (sys.platform == "win32") and not hidden
         self.muted = not enabled
+        self.bgm_volume = max(0.0, min(1.0, float(bgm_volume)))
+        self.sfx_volume = max(0.0, min(1.0, float(sfx_volume)))
         self._q: queue.SimpleQueue = queue.SimpleQueue()
         self._sfx_slot = 0
 
@@ -351,12 +386,31 @@ class SoundManager:
             self._q.put(("MUTE" if self.muted else "UNMUTE", ""))
         return self.muted
 
+    def set_bgm_volume(self, value: float) -> float:
+        new_v = round(max(0.0, min(1.0, float(value))) * 20.0) / 20.0
+        if abs(new_v - self.bgm_volume) >= 0.001:
+            self.bgm_volume = new_v
+            if self.supported:
+                self._q.put(("BGM_VOL", str(self.bgm_volume)))
+        return self.bgm_volume
+
+    def set_sfx_volume(self, value: float) -> float:
+        new_v = round(max(0.0, min(1.0, float(value))) * 20.0) / 20.0
+        self.sfx_volume = new_v
+        return self.sfx_volume
+
+    def adjust_bgm_volume(self, delta: float) -> float:
+        return self.set_bgm_volume(self.bgm_volume + delta)
+
+    def adjust_sfx_volume(self, delta: float) -> float:
+        return self.set_sfx_volume(self.sfx_volume + delta)
+
     def play(self, name: str):
-        if not self.supported or self.muted:
+        if not self.supported or self.muted or self.sfx_volume <= 0.001:
             return
         wav_path = os.path.join(AUDIO_DIR, f"{name}.wav")
         if os.path.exists(wav_path):
-            self._q.put(("SFX", wav_path))
+            self._q.put(("SFX", (wav_path, self.sfx_volume)))
 
     def shutdown(self):
         if self.supported:
@@ -371,14 +425,38 @@ class SoundManager:
 
         balanced_yt = _ensure_balanced_yt_bgm()
         synth_wav_path = os.path.join(AUDIO_DIR, "mk_bgm.wav")
-        bgm_path = balanced_yt if (balanced_yt and os.path.exists(balanced_yt)) else synth_wav_path
+        base_bgm_path = balanced_yt if (balanced_yt and os.path.exists(balanced_yt)) else synth_wav_path
         bgm_loaded = False
+        bgm_is_mpeg = False
+
+        def open_bgm(vol: float, start_pos_ms: int = 0):
+            nonlocal bgm_loaded, bgm_is_mpeg
+            if not os.path.exists(base_bgm_path):
+                return
+            cmd("close bgm")
+            bgm_loaded = False
+            bgm_is_mpeg = False
+            if vol <= 0.001:
+                return
+            # Prefer mpegvideo if supported (instant zero-reload setaudio volume), else scaled waveaudio!
+            if cmd(f'open "{base_bgm_path}" type mpegvideo alias bgm') == 0:
+                bgm_loaded = True
+                bgm_is_mpeg = True
+                cmd("set bgm time format milliseconds")
+                cmd(f"setaudio bgm volume to {int(round(vol * 1000))}")
+            else:
+                scaled_path = _get_scaled_wav(base_bgm_path, vol)
+                if cmd(f'open "{scaled_path}" type waveaudio alias bgm') == 0:
+                    bgm_loaded = True
+                    cmd("set bgm time format milliseconds")
+            if bgm_loaded and not self.muted:
+                cmd(f"play bgm from {max(0, start_pos_ms)}")
 
         while True:
             try:
                 kind, payload = self._q.get(timeout=0.25)
             except queue.Empty:
-                if bgm_loaded and not self.muted:
+                if bgm_loaded and not self.muted and self.bgm_volume > 0.001:
                     mci("status bgm mode", buf, 255, 0)
                     if buf.value.lower() == "stopped":
                         cmd("play bgm from 0")
@@ -389,29 +467,53 @@ class SoundManager:
                 break
 
             elif kind == "BGM_START":
-                if not bgm_loaded and os.path.exists(bgm_path):
-                    if cmd(f'open "{bgm_path}" type waveaudio alias bgm') == 0:
-                        bgm_loaded = True
-                if bgm_loaded and not self.muted:
+                if not bgm_loaded:
+                    open_bgm(self.bgm_volume, 0)
+                elif not self.muted and self.bgm_volume > 0.001:
                     cmd("play bgm from 0")
+
+            elif kind == "BGM_VOL":
+                vol = float(payload)
+                if vol <= 0.001:
+                    if bgm_loaded:
+                        cmd("stop bgm")
+                elif bgm_loaded and bgm_is_mpeg:
+                    cmd(f"setaudio bgm volume to {int(round(vol * 1000))}")
+                    if not self.muted:
+                        mci("status bgm mode", buf, 255, 0)
+                        if buf.value.lower() == "stopped":
+                            cmd("play bgm from 0")
+                else:
+                    pos_ms = 0
+                    if bgm_loaded:
+                        if mci("status bgm position", buf, 255, 0) == 0 and buf.value.isdigit():
+                            pos_ms = int(buf.value)
+                    open_bgm(vol, pos_ms)
 
             elif kind == "MUTE":
                 if bgm_loaded:
                     cmd("stop bgm")
 
             elif kind == "UNMUTE":
-                if bgm_loaded:
-                    cmd("play bgm from 0")
+                if self.bgm_volume > 0.001:
+                    if not bgm_loaded:
+                        open_bgm(self.bgm_volume, 0)
+                    else:
+                        cmd("play bgm from 0")
 
             elif kind == "SFX" and not self.muted:
+                wav_path, sfx_vol = payload
+                if sfx_vol <= 0.001:
+                    continue
+                play_path = _get_scaled_wav(wav_path, sfx_vol)
                 # Dedicated 'voice' channel so SFX never cut off Scorpion's 'GET OVER HERE!' shout!
-                if os.path.basename(payload) == "get_over_here.wav":
+                if os.path.basename(wav_path) == "get_over_here.wav":
                     cmd("close voice")
-                    cmd(f'open "{payload}" type waveaudio alias voice')
+                    cmd(f'open "{play_path}" type waveaudio alias voice')
                     cmd("play voice from 0")
                 else:
                     alias = f"sfx{self._sfx_slot}"
                     self._sfx_slot = (self._sfx_slot + 1) % 6
                     cmd(f"close {alias}")
-                    cmd(f'open "{payload}" type waveaudio alias {alias}')
+                    cmd(f'open "{play_path}" type waveaudio alias {alias}')
                     cmd(f"play {alias} from 0")
