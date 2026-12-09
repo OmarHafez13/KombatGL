@@ -117,7 +117,7 @@ void main()
     vec2 uv = TexCoords;
     vec2 aspect = vec2(texelSize.y / max(texelSize.x, 1e-5), 1.0);
 
-    // Pure SSAO Debug Mode (#6 on [V] key) for TA / Professor Viva Demonstration!
+    // Pure Screen-Space Ambient Occlusion (SSAO) Debug View (#6 on [V] key)
     if (postDebugMode == 6) {
         float aoVis = computeSSAO(uv);
         FragColor = vec4(vec3(pow(aoVis, 1.25)), 1.0);

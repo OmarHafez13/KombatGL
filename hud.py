@@ -14,7 +14,7 @@ import glm
 import numpy as np
 from OpenGL import GL
 
-from ai_fighter import ACTION_NAMES, AIFighterController
+from ai_fighter import ACTION_NAMES, HABIT_KEYS, AIFighterController
 from arena import STAGE_ROSTER
 from fighter import NINJA_ROSTER, Fighter
 
@@ -78,11 +78,11 @@ _FONT = {
 }
 
 MENU_ITEMS = [
-    ("AI_EASY",   "1P VS AI  -  EASY (NOVICE)",     "Chill pace, slower AI cadence, great for learning moves"),
-    ("AI_MEDIUM", "1P VS AI  -  MEDIUM (WARRIOR)",  "Balanced arcade duel with tactical openings"),
-    ("AI_HARD",   "1P VS AI  -  HARD (GRANDMASTER)","Fast reflexes + adapts live to counter your habits!"),
-    ("PVP",       "2 PLAYERS -  LOCAL VERSUS",      "Couch PvP: Keyboard or 2 PS4/PS5 Controllers"),
-    ("SPECTATE",  "SPECTATE  -  AI VS AI SHOWCASE", "Watch two trained Neural Network AIs battle live"),
+    ("AI_EASY",   "1P VS AI  -  EASY (NOVICE BRAWLER)",     "Eager single-strike brawler, no low-guard or multi-hit chains"),
+    ("AI_MEDIUM", "1P VS AI  -  MEDIUM (TACTICAL DUELIST)", "Character-specific martial spacing, 2-hit combos & solid guard"),
+    ("AI_HARD",   "1P VS AI  -  HARD (ADAPTIVE GRANDMASTER)","3-hit combos + live 5-Habit Pattern Learner counters your style!"),
+    ("PVP",       "2 PLAYERS -  LOCAL VERSUS",              "Couch PvP: Keyboard or 2 PS4/PS5 Controllers"),
+    ("SPECTATE",  "SPECTATE  -  AI VS AI SHOWCASE",         "Watch two Adaptive Neural Network Grandmasters clash live!"),
 ]
 
 NINJA_STATS = {
@@ -434,6 +434,16 @@ class ArcadeHUD:
         self._draw_meter_bar(margin + 56, meter_y, meter_w, 10.0, p1.meter, p1.armor_color, now, key_hint="T")
         self._draw_meter_bar(width - margin - 56 - meter_w, meter_y, meter_w, 10.0, p2.meter, p2.armor_color, now, key_hint="O" if game_mode == "PVP" else "")
 
+        # Live Top-Right AI Adaptation Read Pill (lets player & observer see Hard AI reading habits live!)
+        if game_mode in ("AI_HARD", "AI_MEDIUM", "SPECTATE") and ai_ctrl.adaptation_read:
+            ad_txt = ai_ctrl.adaptation_read
+            ad_w = self.text_width(ad_txt, 1.18) + 20.0
+            ad_x = width - margin - ad_w
+            ad_y = meter_y + 16.0
+            self._rect(ad_x, ad_y, ad_w, 18.0, (0.14, 0.07, 0.16, 0.90))
+            self._border(ad_x, ad_y, ad_w, 18.0, 1.2, (1.0, 0.62, 0.22, 0.92))
+            self._text(ad_x + 10.0, ad_y + 5.0, ad_txt, 1.18, (1.0, 0.88, 0.36, 1.0), shadow=False)
+
         if p1.combo_count >= 2 and p1.combo_timer > 0.0:
             self._text(margin + 8, top_y + 68, f"{p1.combo_count} HIT COMBO!", 2.8, (1.0, 0.82, 0.18, 1.0))
         if p2.combo_count >= 2 and p2.combo_timer > 0.0:
@@ -498,22 +508,46 @@ class ArcadeHUD:
             self._text(x + w + 8, y - 1, f"X-RAY [{key_hint}]!", 1.5, (1.0, 0.88, 0.25, 1.0))
 
     def _draw_ai_brain_panel(self, width: int, height: int, ai: AIFighterController):
-        pw, ph = 290.0, 212.0
+        pw, ph = 358.0, 314.0
         px, py = width - pw - 20.0, height - ph - 38.0
-        self._ornate_panel(px, py, pw, ph, (0.25, 0.80, 1.0), active=True, alpha=0.88)
-        self._text(px + 10, py + 8, f"NEURAL AI [{ai.difficulty}]", 1.7, (0.35, 0.92, 1.0, 1.0))
-        self._text(px + 10, py + 24, ai.tactical_note, 1.45, (1.0, 0.84, 0.28, 1.0))
+        self._ornate_panel(px, py, pw, ph, (0.25, 0.84, 1.0), active=True, alpha=0.91)
+        self._text(px + 12, py + 8, f"NEURAL AI [{ai.difficulty}] | {ai.style_tag[:20]}", 1.24, (0.38, 0.94, 1.0, 1.0))
+
+        is_adapting = bool(ai.adaptation_read)
+        note_col = (1.0, 0.86, 0.28, 1.0) if is_adapting else (0.78, 0.92, 0.86, 1.0)
+        self._text(px + 12, py + 25, ai.tactical_note[:40], 1.18, note_col, shadow=False)
+        self._rect(px + 12, py + 39, pw - 24, 1.2, (0.25, 0.84, 1.0, 0.40))
 
         for i, name in enumerate(ACTION_NAMES):
-            ry = py + 44.0 + i * 18.0
+            ry = py + 45.0 + i * 16.5
             prob = float(ai.last_probs[i])
             chosen = (i == ai.chosen_action_idx)
             lbl_col = (1.0, 0.92, 0.35, 1.0) if chosen else (0.78, 0.82, 0.90, 0.95)
-            self._text(px + 10, ry + 2, name[:10], 1.35, lbl_col, shadow=False)
-            bx, bw = px + 112.0, 128.0
-            self._rect(bx, ry + 1, bw, 11.0, (0.14, 0.16, 0.24, 0.9))
-            self._rect(bx, ry + 1, bw * prob, 11.0, (1.0, 0.78, 0.18, 1.0) if chosen else (0.20, 0.75, 0.98, 0.9))
-            self._text(bx + bw + 6, ry + 2, f"{int(round(prob*100)):2d}%", 1.3, lbl_col, shadow=False)
+            self._text(px + 12, ry + 2, name[:10], 1.22, lbl_col, shadow=False)
+            bx, bw = px + 114.0, 184.0
+            self._rect(bx, ry + 1, bw, 10.0, (0.14, 0.16, 0.24, 0.9))
+            self._rect(bx, ry + 1, bw * prob, 10.0, (1.0, 0.78, 0.18, 1.0) if chosen else (0.20, 0.75, 0.98, 0.9))
+            self._text(bx + bw + 8, ry + 2, f"{int(round(prob*100)):2d}%", 1.18, lbl_col, shadow=False)
+
+        # Section 2: Live 5-Habit Online Player Pattern Radar!
+        hy0 = py + 198.0
+        self._rect(px + 12, hy0, pw - 24, 1.2, (1.0, 0.72, 0.22, 0.50))
+        hdr_h = "ONLINE HABIT ADAPTATION RADAR" if ai.difficulty != "EASY" else "HABIT TELEMETRY (ADAPT OFF ON EASY)"
+        self._text(px + 12, hy0 + 6, hdr_h, 1.12, (1.0, 0.84, 0.38, 1.0), shadow=False)
+
+        for hi, hkey in enumerate(HABIT_KEYS):
+            ry = hy0 + 23.0 + hi * 17.5
+            hval = float(ai.habits.get(hkey, 0.0))
+            triggered = (hval >= 0.30 and ai.difficulty != "EASY")
+            l_col = (1.0, 0.58, 0.32, 1.0) if triggered else (0.76, 0.82, 0.92, 0.92)
+            self._text(px + 12, ry + 2, hkey, 1.18, l_col, shadow=False)
+            bx, bw = px + 96.0, 202.0
+            self._rect(bx, ry + 1, bw, 9.5, (0.12, 0.13, 0.20, 0.92))
+            bar_c = (1.0, 0.44, 0.18, 0.98) if triggered else (0.38, 0.88, 0.62, 0.90)
+            self._rect(bx, ry + 1, bw * min(1.0, hval), 9.5, bar_c)
+            # 30% adaptation trigger threshold tick mark
+            self._rect(bx + bw * 0.30, ry, 1.5, 11.5, (1.0, 0.90, 0.35, 0.75))
+            self._text(bx + bw + 8, ry + 2, f"{int(round(hval*100)):2d}%", 1.15, l_col, shadow=False)
 
     # ------------------------------------------------------------------
     # 2. Step 1: Mode & Difficulty Menu (Unified Tournament Style)
@@ -791,7 +825,7 @@ class ArcadeHUD:
             self._rect(px + pw - 94, py + 7, 82, 16, (1.0, 0.78, 0.18, 1.0))
             self._text_centered(px + pw - 53, py + 10, "3D FROZEN", 1.15, (0.05, 0.05, 0.09, 1.0), shadow=False)
 
-        self._text(px + 12, py + 28, f"[V] {debug_label[:42].upper()}", 1.14, (1.0, 0.86, 0.36, 1.0), shadow=False)
+        self._text(px + 12, py + 28, f"[V] {debug_label[:46].upper()}", 1.10, (1.0, 0.86, 0.36, 1.0), shadow=False)
         self._rect(px + 12, py + 43, pw - 24, 1.2, (0.32, 0.86, 1.0, 0.45))
 
         rows = (

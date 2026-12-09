@@ -1,4 +1,4 @@
-"""main.py - KombatGL (OpenGL 3.3 Core + 4 Ninjas + 3 Interactive Worlds + HDR & Reflections).
+"""main.py - KombatGL (OpenGL 3.3 Core + 5 Warriors + 4 Interactive 3D Arenas + Adaptive Neural AI).
 
 Press F5 in VS Code (or run `.venv\\Scripts\\python.exe main.py`).
 
@@ -10,7 +10,7 @@ Press F5 in VS Code (or run `.venv\\Scripts\\python.exe main.py`).
 
 === PLAYER 1 CONTROLS (KEYBOARD  /  PS4 & PS5 CONTROLLER) ===
     A / D         = Walk Back / Forward      W / S      = Jump / Crouch
-    Left Shift    = Block (R2)               F / G      = Jab (Square) / Kick (Cross)
+    Left Shift    = Block (R2)               F / G      = 3-Hit Jab Combo (Square) / Kick (Cross)
     R (or S + F)  = Rising Uppercut (Triangle)
     H (Circle)    = Elemental Orb (30 Meter)
     Q (L1 Bumper) = GRAPHICAL ARCANE ART! (28 Meter: Raiden Sky Thunderbolt, Scorpion Hellfire
@@ -19,11 +19,11 @@ Press F5 in VS Code (or run `.venv\\Scripts\\python.exe main.py`).
                     Reptile Stealth Dash, Ermac Telekinetic Slam, Raiden Electric Fly!)
     T (L2 + R2)   = X-RAY BONE-BREAKER! (75 Meter - or during 'FINISH HIM!')
 
-=== TA VIVA & REAL-TIME GRAPHICS LAB KEYS ===
+=== REAL-TIME GRAPHICS PIPELINE & DEBUG CONTROLS ===
     F1 (or 9) = Toggle Live CG Pipeline Switchboard (1-6 toggles Shadows/Normals/IBL/SSAO/GodRays/HDR!)
     P         = 3D Photo / Bullet-Time Freeze-Frame! (combine with C Free-Fly Cam to orbit frozen action!)
     V (or F3) = Cycle 7 Shader Views (Lit, Wireframe, Normals, Spec+IBL, Depth, PCF Shadow Map, SSAO!)
-    B         = Live Neural AI Bars  |  X (or F2) = 3D Hitboxes  |  C = 360 Free-Fly 3D Camera
+    B         = Live Neural AI & Habit Radar  |  X (or F2) = 3D Hitboxes  |  C = 360 Free-Fly 3D Camera
 """
 import math
 import os
@@ -43,13 +43,13 @@ from hud import MENU_ITEMS, ArcadeHUD
 from make_resources import ensure_resources
 
 DEBUG_NAMES = [
-    "0: Full Next-Gen Pipeline (PCF + IBL + SSAO + GodRays + ACES)",
+    "0: Full Pipeline (PCF + IBL + SSAO + GodRays)",
     "1: Wireframe (GL_LINE)",
-    "2: Perturbed Normals (Cotangent TBN + Battle Scratches)",
+    "2: Perturbed Normals (Cotangent TBN + Scars)",
     "3: Specular & Schlick Cubemap IBL Reflections",
     "4: Linearized Hardware Depth Buffer",
     "5: 2048x2048 Poisson PCF Soft Shadow Map",
-    "6: Screen-Space Ambient Occlusion (SSAO) Buffer",
+    "6: Screen-Space Ambient Occlusion (SSAO)",
 ]
 
 debug_mode = 0
@@ -629,6 +629,8 @@ def main():
                     xray_timer = 1.25
                 if ev["finisher_landed"]:
                     fatality_scored = True
+                if ev.get("callout"):
+                    callouts.append(ev["callout"])
 
                 # Play unique sound effects triggered this frame (deduplicated per frame)
                 for snd_name in dict.fromkeys(sfx_events):
@@ -752,11 +754,12 @@ def main():
                 )
             else:
                 mid_x = 0.5 * (p1.x + p2.x)
-                mid_y = 1.15 + 0.35 * max(p1.y, p2.y)
+                mid_y = 1.14 + 0.38 * max(p1.y, p2.y)
                 sep = abs(p1.x - p2.x)
-                dist_z = max(5.2, min(8.6, 4.3 + sep * 0.48))
-                orbit_x = 0.0
-                cam_lift = 0.65
+                dist_z = max(5.15, min(8.5, 4.25 + sep * 0.48))
+                # Subtle 3D lateral parallax yaw reveals the 3D sides of columns, hooks, Torii & fighters!
+                orbit_x = -mid_x * 0.18 + 0.16 * math.sin(now * 0.45)
+                cam_lift = 0.62
                 if xray_timer > 0.0:
                     # 3D 20-degree Hero Orbit + Low-Angle Close-Up during X-Ray Bone-Breakers!
                     dist_z *= 0.70
@@ -767,7 +770,7 @@ def main():
                     az_cur = fx.arcane_zones[-1]
                     orbit_x = 0.85 * az_cur.owner.facing
                     dist_z *= 0.92
-                target_focus = glm.vec3(mid_x, mid_y, -0.2)
+                target_focus = glm.vec3(mid_x * 1.03, mid_y, -0.22)
                 desired_pos = glm.vec3(mid_x + orbit_x, mid_y + cam_lift, dist_z)
 
             lerp = min(1.0, raw_dt * 7.5)

@@ -62,8 +62,9 @@ uniform PointLight pointLights[MAX_POINT_LIGHTS];
 
 uniform vec3 fogColor;
 uniform float fogDensity;
+uniform vec3 underLightColor;
 
-// CS352 Pipeline Debug Modes:
+// Rendering Pipeline Debug Modes:
 // 0 = Full HDR Lit + PCF Shadows + Tangent Normal Map + Cubemap IBL + Battle FX + Fog
 // 1 = Unlit Wireframe / Hitboxes
 // 2 = World-Space Perturbed Surface Normals (shows normal maps + battle scratches!)
@@ -253,9 +254,11 @@ void main()
     float schlick = pow(1.0 - ndv, 5.0);
     float fresnelSpec = 1.0 + 0.50 * schlick;
 
-    // Hemisphere Sky-to-Chasm Ambient Shading
+    // Hemisphere Sky-to-Chasm Ambient Shading + 3-Point Under-Chasm Bounce Illumination!
     float upFactor = clamp(norm.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ambientTotal = mix(dirLight.ambient * 0.52, dirLight.ambient * 1.28, upFactor) * albedo;
+    float underBounce = clamp(-norm.y * 0.62 + 0.38, 0.0, 1.0) * clamp(1.35 - FragPos.y * 0.28, 0.18, 1.25);
+    vec3 ambientTotal = mix(dirLight.ambient * 0.50, dirLight.ambient * 1.32, upFactor) * albedo
+                      + underLightColor * underBounce * albedo;
 
     // 1. Directional Light (Blinn-Phong + Subsurface Skin Wrap + 9-Tap PCF Soft Shadows!)
     float ndl = dot(norm, lightDir);
@@ -270,7 +273,8 @@ void main()
 
     float dirVis = 1.0 - shadow * 0.78;
     vec3 diffuseTotal = dirLight.diffuse * (diff * albedo + sssTint * albedo) * dirVis;
-    vec3 specularTotal = dirLight.specular * spec * specMask * fresnelSpec * dirVis;
+    vec3 specularTotal = dirLight.specular * spec * specMask * fresnelSpec * dirVis
+                       + underLightColor * pow(1.0 - ndv, 3.0) * specMask * (0.34 * underBounce);
 
     // 2. Dynamic Point Lights (Braziers + Projectiles + L1 Arcane Bolts + Impact Flashes!)
     for (int i = 0; i < numPointLights; i++) {

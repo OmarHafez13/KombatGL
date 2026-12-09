@@ -1,13 +1,13 @@
-"""glutils.py - OpenGL 3.3 Core utilities for KombatGL (built on CS352 glutils.py).
+"""glutils.py - OpenGL 3.3 Core rendering utilities, FBO pipelines, and 3D mesh builders for KombatGL.
 
-Extends the course helper module with:
-  - create_window(...)      : GLFW OpenGL 3.3 Core context (Lab 02)
-  - Shader                  : GLSL compiler/linker + uniform helpers (Lab 04)
-  - load_texture(...)       : 2D texture + mipmaps via Pillow (Lab 05)
-  - load_cubemap(...)       : 6-face GL_TEXTURE_CUBE_MAP loader (Skybox)
-  - Mesh + 3D primitives    : Cube, Cylinder, Sphere, Cone/Spike VAOs (Lab 03/07)
-  - Framebuffer             : Off-screen FBO + fullscreen quad for X-Ray/Vignette FX
-  - Camera                  : Euler-angle free-fly camera for TA 3D inspection (Lab 08)
+Core components:
+  - create_window(...)      : GLFW OpenGL 3.3 Core Profile context
+  - Shader                  : GLSL compiler/linker + typed uniform helpers
+  - load_texture(...)       : 2D mipmapped texture loader via Pillow
+  - load_cubemap(...)       : 6-face GL_TEXTURE_CUBE_MAP loader (Skybox & IBL)
+  - Mesh + 3D primitives    : Parametric anatomical limbs, armor, cloth, and architectural VAOs
+  - Framebuffer / ShadowMap : Floating-point HDR + Depth-Stencil FBOs & 2048x2048 Depth Shadow FBO
+  - Camera                  : Euler-angle 360-degree free-fly 3D inspection camera
 """
 import ctypes
 import math
@@ -847,7 +847,7 @@ class ShadowMapFBO:
 
 
 # ===========================================================================
-# 6. Euler-Angle Free-Fly Camera (Lab 08 - for TA 360° Arena Inspection)
+# 6. Euler-Angle Free-Fly Camera (360° 3D Arena & Photo-Mode Inspection)
 # ===========================================================================
 class Camera:
     def __init__(self, position=glm.vec3(0.0, 2.6, 8.5), yaw=-90.0, pitch=-8.0):

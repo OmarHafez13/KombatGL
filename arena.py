@@ -206,7 +206,14 @@ class PitArena:
         pit_stone = [
             (self.bevel_box, trs((0.0, 0.06, -1.92), (19.5, 0.16, 0.36))),
             (self.bevel_box, trs((0.0, 0.04,  1.94), (19.5, 0.11, 0.26))),
+            # Deep-background 3D secondary chasm bridge viaduct for multi-plane 3D parallax!
+            (self.bevel_box, trs((0.0, -1.05, -8.4), (24.0, 0.45, 1.5))),
         ]
+        for vx in (-7.5, -2.5, 2.5, 7.5):
+            pit_stone.append((self.bevel_box, trs((vx, -4.4, -8.4), (1.45, 6.5, 1.4))))
+        # Foreground 3D Bridge Parallax Bollards (z = +1.94)
+        for fx_b in (-8.2, -5.0, 5.0, 8.2):
+            pit_stone.append((self.bevel_box, trs((fx_b, 0.20, 1.94), (0.38, 0.30, 0.34))))
         for bx in np.linspace(-8.5, 8.5, 9):
             pit_stone.append((self.bevel_box, trs((float(bx), 0.17, -1.94), (0.42, 0.14, 0.42))))
         for px in (-6.5, 0.0, 6.5):
@@ -287,13 +294,27 @@ class PitArena:
             dp_metal.append((self.bevel_box, trs((float(gx), 0.20, -1.92), (0.18, 0.24, 0.44))))
             dp_metal.append((self.cone, trs((float(gx), 0.38, -1.92), (0.14, 0.16, 0.14))))
 
-        # Reusable single swinging dungeon chain + curved meat-hook VAO!
+        # Reusable single swinging dungeon chain + curved meat-hook VAO + 3D Rotating Foundry Gear VAO!
         hook_parts = [
             (self.cylinder, trs((0.0, -1.15, 0.0), (0.075, 2.30, 0.075))),
             (self.bevel_box, trs((0.0, -2.32, 0.0), (0.16, 0.14, 0.16))),
             (self.cone, trs((0.09, -2.52, 0.0), (0.09, 0.36, 0.09), rot_z=145.0)),
             (self.cone, trs((-0.09, -2.52, 0.0), (0.09, 0.36, 0.09), rot_z=-145.0)),
         ]
+        for fx_b in (-8.0, -4.8, 4.8, 8.0):
+            dp_metal.append((self.bevel_box, trs((fx_b, 0.19, 1.94), (0.28, 0.28, 0.30))))
+
+        gear_parts = [
+            (self.ring, trs((0.0, 0.0, 0.0), (2.2, 0.18, 2.2), rot_x=90.0)),
+            (self.cylinder, trs((0.0, 0.0, 0.0), (0.55, 0.22, 0.55), rot_x=90.0)),
+        ]
+        for gi in range(10):
+            ga = gi * 36.0
+            gr = math.radians(ga)
+            gear_parts.append((self.bevel_box, trs((1.16 * math.cos(gr), 1.16 * math.sin(gr), 0.0), (0.24, 0.28, 0.18), rot_z=ga)))
+        for gi in range(4):
+            ga = gi * 45.0
+            gear_parts.append((self.bevel_box, trs((0.0, 0.0, 0.0), (2.05, 0.11, 0.12), rot_z=ga)))
 
         self.batches["dead_pool"] = {
             "stone": merge_transformed_meshes(dp_stone),
@@ -301,6 +322,7 @@ class PitArena:
             "refl": merge_transformed_meshes(dp_refl),
             "metal": merge_transformed_meshes(dp_metal),
             "hook": merge_transformed_meshes(hook_parts),
+            "gear": merge_transformed_meshes(gear_parts),
         }
 
         # =================================================================
@@ -312,6 +334,8 @@ class PitArena:
         ]
         for bx in np.linspace(-8.4, 8.4, 9):
             fr_stone.append((self.bevel_box, trs((float(bx), 0.20, -1.90), (0.32, 0.22, 0.36))))
+        for fx_b in (-8.2, -5.0, 5.0, 8.2):
+            fr_stone.append((self.bevel_box, trs((fx_b, 0.19, 1.92), (0.34, 0.28, 0.30))))
         for px in (-6.2, 0.0, 6.2):
             fr_stone.append((self.bevel_box, trs((px, -3.6, 0.0), (2.1, 6.8, 3.2))))
         for bpos in self.BRAZIER_POSITIONS:
@@ -366,6 +390,8 @@ class PitArena:
         ]
         for bx in np.linspace(-8.4, 8.4, 11):
             st_stone.append((self.bevel_box, trs((float(bx), 0.24, -1.92), (0.36, 0.28, 0.40))))
+        for fx_b in (-8.2, -5.0, 5.0, 8.2):
+            st_stone.append((self.bevel_box, trs((fx_b, 0.21, 1.92), (0.36, 0.30, 0.30))))
         for px in (-6.4, 0.0, 6.4):
             st_stone.append((self.bevel_box, trs((px, -3.2, 0.0), (2.2, 5.8, 3.3))))
 
@@ -544,38 +570,44 @@ class PitArena:
         if finish_him:
             shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
             shader.set_vec3("dirLight.ambient", 0.22, 0.09, 0.11)
-            shader.set_vec3("dirLight.diffuse", 0.58, 0.22, 0.25)
-            shader.set_vec3("dirLight.specular", 0.85, 0.35, 0.35)
+            shader.set_vec3("dirLight.diffuse", 0.62, 0.22, 0.25)
+            shader.set_vec3("dirLight.specular", 0.88, 0.35, 0.35)
+            shader.set_vec3("underLightColor", 0.32, 0.04, 0.05)
             shader.set_vec3("fogColor", 0.10, 0.02, 0.03)
             shader.set_float("fogDensity", 0.022)
         elif self.stage_key == "dead_pool":
+            acid_p = 0.85 + 0.15 * math.sin(time_sec * 3.8)
             shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
-            shader.set_vec3("dirLight.ambient", 0.13, 0.22, 0.14)
-            shader.set_vec3("dirLight.diffuse", 0.34, 0.58, 0.36)
-            shader.set_vec3("dirLight.specular", 0.48, 0.88, 0.52)
+            shader.set_vec3("dirLight.ambient", 0.12, 0.21, 0.13)
+            shader.set_vec3("dirLight.diffuse", 0.38, 0.66, 0.40)
+            shader.set_vec3("dirLight.specular", 0.56, 0.96, 0.58)
+            shader.set_vec3("underLightColor", 0.10 * acid_p, 0.48 * acid_p, 0.14 * acid_p)
             shader.set_vec3("fogColor", 0.03, 0.10, 0.04)
-            shader.set_float("fogDensity", 0.025)
+            shader.set_float("fogDensity", 0.024)
         elif self.stage_key == "frost_shrine":
             shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
-            shader.set_vec3("dirLight.ambient", 0.20, 0.26, 0.36)
-            shader.set_vec3("dirLight.diffuse", 0.52, 0.68, 0.88)
-            shader.set_vec3("dirLight.specular", 0.85, 0.98, 1.18)
+            shader.set_vec3("dirLight.ambient", 0.19, 0.26, 0.36)
+            shader.set_vec3("dirLight.diffuse", 0.58, 0.74, 0.94)
+            shader.set_vec3("dirLight.specular", 0.92, 1.05, 1.24)
+            shader.set_vec3("underLightColor", 0.14, 0.38, 0.56)
             shader.set_vec3("fogColor", 0.05, 0.11, 0.19)
-            shader.set_float("fogDensity", 0.020)
+            shader.set_float("fogDensity", 0.019)
         elif self.stage_key == "sky_temple":
             shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
-            shader.set_vec3("dirLight.ambient", 0.22 + 0.16 * bolt, 0.23 + 0.20 * bolt, 0.36 + 0.30 * bolt)
-            shader.set_vec3("dirLight.diffuse", 0.58 + 0.55 * bolt, 0.60 + 0.65 * bolt, 0.88 + 0.88 * bolt)
-            shader.set_vec3("dirLight.specular", 0.95 + 0.70 * bolt, 0.98 + 0.78 * bolt, 1.25 + 0.92 * bolt)
+            shader.set_vec3("dirLight.ambient", 0.21 + 0.16 * bolt, 0.22 + 0.20 * bolt, 0.35 + 0.30 * bolt)
+            shader.set_vec3("dirLight.diffuse", 0.66 + 0.55 * bolt, 0.65 + 0.65 * bolt, 0.92 + 0.88 * bolt)
+            shader.set_vec3("dirLight.specular", 1.02 + 0.70 * bolt, 1.04 + 0.78 * bolt, 1.32 + 0.92 * bolt)
+            shader.set_vec3("underLightColor", 0.22 + 0.20 * bolt, 0.28 + 0.28 * bolt, 0.52 + 0.42 * bolt)
             shader.set_vec3("fogColor", 0.08 + 0.08 * bolt, 0.10 + 0.11 * bolt, 0.22 + 0.18 * bolt)
-            shader.set_float("fogDensity", 0.018)
+            shader.set_float("fogDensity", 0.017)
         else:  # the_pit
             shader.set_vec3("dirLight.direction", d_vec.x, d_vec.y, d_vec.z)
-            shader.set_vec3("dirLight.ambient", 0.17 + 0.15 * bolt, 0.20 + 0.18 * bolt, 0.30 + 0.28 * bolt)
-            shader.set_vec3("dirLight.diffuse", 0.48 + 0.55 * bolt, 0.55 + 0.62 * bolt, 0.78 + 0.85 * bolt)
-            shader.set_vec3("dirLight.specular", 0.75 + 0.70 * bolt, 0.85 + 0.75 * bolt, 1.08 + 0.90 * bolt)
+            shader.set_vec3("dirLight.ambient", 0.16 + 0.15 * bolt, 0.19 + 0.18 * bolt, 0.29 + 0.28 * bolt)
+            shader.set_vec3("dirLight.diffuse", 0.54 + 0.55 * bolt, 0.60 + 0.62 * bolt, 0.84 + 0.85 * bolt)
+            shader.set_vec3("dirLight.specular", 0.82 + 0.70 * bolt, 0.92 + 0.75 * bolt, 1.15 + 0.90 * bolt)
+            shader.set_vec3("underLightColor", 0.24, 0.12, 0.09)
             shader.set_vec3("fogColor", 0.04 + 0.08 * bolt, 0.04 + 0.09 * bolt, 0.09 + 0.16 * bolt)
-            shader.set_float("fogDensity", 0.022)
+            shader.set_float("fogDensity", 0.021)
 
         _, _, l_col = self._flame_colors()
         lights = []
@@ -752,6 +784,25 @@ class PitArena:
             phong_shader.set_mat4("model", ident)
             b["metal"].draw()
 
+            # 6 Circling 3D Winged Shadow Gargoyles / Chasm Bats gliding through the moonlight!
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.06, 0.06, 0.10), spec_str=0.4, rim_col=(0.45, 0.55, 0.85), rim_str=0.35
+            )
+            for bi in range(6):
+                b_ph = time_sec * (0.65 + 0.08 * bi) + bi * 1.4
+                bx_p = 7.5 * math.sin(b_ph)
+                by_p = 3.1 + 1.1 * math.sin(b_ph * 2.0 + bi)
+                bz_p = -5.6 - 2.2 * math.cos(b_ph)
+                flap = 34.0 * math.sin(time_sec * 11.5 + bi * 1.9)
+                m_bat = glm.translate(ident, glm.vec3(bx_p, by_p, bz_p))
+                for w_side in (-1.0, 1.0):
+                    mw_b = glm.rotate(m_bat, math.radians(w_side * flap), glm.vec3(0.0, 0.0, 1.0))
+                    mw_b = glm.translate(mw_b, glm.vec3(w_side * 0.18, 0.0, 0.0))
+                    mw_b = glm.scale(mw_b, glm.vec3(0.36, 0.03, 0.14))
+                    phong_shader.set_mat4("model", mw_b)
+                    self.cube.draw()
+
         elif self.stage_key == "dead_pool":
             # Dungeon masonry + pillars + iron grates
             self._bind_material(
@@ -770,7 +821,8 @@ class PitArena:
             phong_shader.set_mat4("model", ident)
             b["metal"].draw()
 
-            # 6 Pendulum-Swinging 3D Overhead Iron Chains & Meat-Hooks!
+            # 6 Pendulum-Swinging 3D Overhead Iron Chains & Meat-Hooks + Rotating Foundry Gears!
+            hook_tips = []
             for hi, hx in enumerate((-6.0, -3.6, -1.45, 1.45, 3.6, 6.0)):
                 hz = -2.05 if hi % 2 == 0 else -2.95
                 sway_ang = math.radians(8.5 * math.sin(time_sec * 1.55 + hi * 1.25))
@@ -778,6 +830,13 @@ class PitArena:
                 mh = glm.rotate(mh, sway_ang, glm.vec3(0.0, 0.0, 1.0))
                 phong_shader.set_mat4("model", mh)
                 b["hook"].draw()
+                hook_tips.append((hx + 2.55 * math.sin(sway_ang), 4.65 - 2.55 * math.cos(sway_ang), hz))
+
+            for gi, gx_w in enumerate((-5.65, 5.65)):
+                mg = glm.translate(ident, glm.vec3(gx_w, 2.55, -3.55))
+                mg = glm.rotate(mg, math.radians(time_sec * (24.0 if gi == 0 else -24.0)), glm.vec3(0.0, 0.0, 1.0))
+                phong_shader.set_mat4("model", mg)
+                b["gear"].draw()
 
             # Boiling HDR Emerald Acid Moat surrounding & beneath the bridge (y = -1.15)!
             acid_pulse = 0.90 + 0.10 * math.sin(time_sec * 3.8)
@@ -806,6 +865,14 @@ class PitArena:
                 phong_shader.set_mat4("model", mb)
                 self.sphere.draw()
 
+            # Dripping Corrosive Acid Droplets falling from the 6 Swinging Meat-Hooks!
+            for hi, (htx, hty, htz) in enumerate(hook_tips):
+                drip_u = ((time_sec * 0.85 + hi * 0.37) % 1.0)
+                dy_p = hty - (hty + 1.10) * (drip_u * drip_u)
+                md = glm.scale(glm.translate(ident, glm.vec3(htx, dy_p, htz)), glm.vec3(0.065, 0.13, 0.065))
+                phong_shader.set_mat4("model", md)
+                self.sphere.draw()
+
         elif self.stage_key == "sky_temple":
             # Imperial white-violet marble pillars, obelisks & golden Raijin Taiko Thunder-Drum Halo!
             self._bind_material(
@@ -827,6 +894,25 @@ class PitArena:
             mw = glm.rotate(glm.translate(ident, glm.vec3(0.0, 2.65, -3.15)), math.radians(time_sec * 18.0), glm.vec3(0.0, 0.0, 1.0))
             phong_shader.set_mat4("model", mw)
             b["raijin"].draw()
+
+            # Counter-rotating inner sacred ring + 2 Levitating 3D Cloud-Sanctuary Floating Islands!
+            mw_in = glm.scale(glm.rotate(glm.translate(ident, glm.vec3(0.0, 2.65, -3.10)), math.radians(-time_sec * 34.0), glm.vec3(0.0, 0.0, 1.0)), glm.vec3(0.54, 0.54, 1.0))
+            phong_shader.set_mat4("model", mw_in)
+            b["raijin"].draw()
+
+            self._bind_material(
+                phong_shader, self.sky_m_diff, self.sky_m_spec, self.sky_m_norm, norm_str=1.0,
+                base=(0.90, 0.92, 1.0), spec_str=1.35, shininess=56.0, uv=(1.2, 1.2)
+            )
+            for si_idx, ix_f in enumerate((-7.4, 7.4)):
+                bob_isl = 0.24 * math.sin(time_sec * 1.15 + si_idx * 2.4)
+                m_isl = glm.translate(ident, glm.vec3(ix_f, 1.45 + bob_isl, -6.4))
+                phong_shader.set_mat4("model", glm.scale(m_isl, glm.vec3(2.1, 0.42, 1.8)))
+                self.bevel_box.draw()
+                phong_shader.set_mat4("model", glm.scale(glm.translate(m_isl, glm.vec3(0.0, -0.58, 0.0)), glm.vec3(1.45, 1.1, 1.45)))
+                self.cone.draw()
+                phong_shader.set_mat4("model", glm.scale(glm.translate(m_isl, glm.vec3(0.0, 0.85, 0.0)), glm.vec3(0.45, 1.35, 0.45)))
+                self.cylinder.draw()
 
             # Glowing HDR Electro-Orbs atop Twin Obelisks + Live 3D Jagged Tesla Lightning Arcs!
             self._bind_material(
@@ -891,6 +977,29 @@ class PitArena:
             )
             phong_shader.set_mat4("model", ident)
             b["metal"].draw()
+
+            # 4 Floating 3D Glowing Cryo-Lotus Shrine Lanterns bobbing behind the Torii Gate!
+            self._bind_material(
+                phong_shader, None, None, use_tex=False, use_spec=False,
+                base=(0.55, 0.92, 1.0), spec_str=1.8, emissive=(0.42, 1.35, 1.85), rim_str=0.0
+            )
+            for li_idx, lx_p in enumerate((-6.2, -2.1, 2.1, 6.2)):
+                ly_p = 1.95 + 0.22 * math.sin(time_sec * 1.6 + li_idx * 1.5)
+                lz_p = -4.65 - 0.45 * math.cos(time_sec * 1.1 + li_idx)
+                ml = glm.rotate(glm.translate(ident, glm.vec3(lx_p, ly_p, lz_p)), time_sec * 1.2 + li_idx, glm.vec3(0.0, 1.0, 0.0))
+                phong_shader.set_mat4("model", glm.scale(ml, glm.vec3(0.24, 0.34, 0.24)))
+                self.bevel_box.draw()
+
+        # Foreground 3D Bridge Parallax Rune Gems (z = +1.93) giving real multi-plane 3D depth!
+        _, fg_em, _ = self._flame_colors()
+        self._bind_material(
+            phong_shader, None, None, use_tex=False, use_spec=False,
+            base=(0.2, 0.2, 0.25), spec_str=0.0, emissive=(fg_em[0] * 0.72, fg_em[1] * 0.72, fg_em[2] * 0.72)
+        )
+        for fx_b in (-8.2, -5.0, 5.0, 8.2):
+            mfg = glm.scale(glm.translate(ident, glm.vec3(fx_b, 0.38, 1.93)), glm.vec3(0.11, 0.14, 0.11))
+            phong_shader.set_mat4("model", mfg)
+            self.sphere.draw()
 
         # =====================================================================
         # BRAZIER HDR FLAMES & STAGE ATMOSPHERIC WEATHER / MIST

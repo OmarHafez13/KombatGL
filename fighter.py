@@ -1,14 +1,15 @@
-"""fighter.py - Hierarchical 3D Articulated Mortal Kombat Ninjas & Combat Engine.
+"""fighter.py - Hierarchical 3D Articulated Warriors, Verlet Cloth & Combat Engine.
 
-Playable 4-Ninja Roster:
-  1. SCORPION (Gold)    : [H] Hellfire Orb (Burn)     | [E] 'GET OVER HERE!' 3D Chained Spear Pull!
-  2. SUB-ZERO (Cyan)    : [H] Ice Freeze Orb (Freeze) | [E] Glacial Low Ice Slide (ducks projectiles!)
-  3. REPTILE  (Emerald) : [H] Venom Acid Orb (Poison) | [E] Chameleon Dash + Stealth Invisibility!
-  4. ERMAC    (Crimson) : [H] Soul Blast Orb          | [E] Mystic Telekinetic Lift & Slam!
+Playable 5-Warrior Roster:
+  1. SCORPION (Gold)    : [H] Hellfire Orb  | [E] Chained Spear Pull  | [Q] Hellfire Pillar
+  2. SUB-ZERO (Cyan)    : [H] Ice Freeze    | [E] Glacial Ice Slide   | [Q] Glacial Cryo-Spire
+  3. REPTILE  (Emerald) : [H] Venom Acid    | [E] Stealth Dash        | [Q] Acid Meteor Rain
+  4. ERMAC    (Crimson) : [H] Soul Blast    | [E] Telekinetic Slam    | [Q] Mystic Soul Vortex
+  5. RAIDEN   (Cobalt)  : [H] Electro Orb   | [E] Thunder God Fly     | [Q] Sky Thunderbolt
 
-Demonstrates CS352 Hierarchical 4x4 Matrix Transformations (Lab 06 extended to 3D),
-dynamic PointLight projectiles, 3D chained harpoon matrix stretching, GL_BLEND
-alpha stealth/ice/X-Ray skeleton rendering, and exact 3D joint-derived hitboxes!
+Implements 15-joint hierarchical 4x4 skeletal kinematics, 3D Verlet cloth simulation,
+3-hit combo & counter-hit cancels, dynamic point-light projectiles, GL_BLEND alpha
+stealth/ice/X-Ray anatomical skeleton rendering, and 3D joint-derived sphere hitboxes.
 """
 import ctypes
 import math
@@ -133,34 +134,40 @@ class MoveSpec:
 
 MOVES = {
     "PUNCH": MoveSpec(
-        name="PUNCH", startup=0.07, active=0.11, recovery=0.14,
-        damage=8.0, chip_damage=1.5, knockback_x=1.6, launch_y=0.0,
-        hit_stun=0.26, hit_level="high", limb="lead_fist",
-        hitbox_radius=0.38, meter_gain=9.0
+        name="PUNCH", startup=0.06, active=0.12, recovery=0.14,
+        damage=8.0, chip_damage=1.5, knockback_x=0.95, launch_y=0.0,
+        hit_stun=0.31, hit_level="high", limb="lead_fist",
+        hitbox_radius=0.44, meter_gain=9.0
     ),
     "COMBO_PUNCH": MoveSpec(
-        name="COMBO_PUNCH", startup=0.06, active=0.12, recovery=0.18,
-        damage=11.0, chip_damage=2.0, knockback_x=3.2, launch_y=1.8,
-        hit_stun=0.34, hit_level="mid", limb="rear_fist",
-        hitbox_radius=0.42, meter_gain=12.0
+        name="COMBO_PUNCH", startup=0.06, active=0.13, recovery=0.17,
+        damage=10.5, chip_damage=2.0, knockback_x=1.45, launch_y=0.6,
+        hit_stun=0.36, hit_level="mid", limb="rear_fist",
+        hitbox_radius=0.48, meter_gain=11.0
+    ),
+    "COMBO_FINISHER": MoveSpec(
+        name="COMBO_FINISHER", startup=0.09, active=0.15, recovery=0.24,
+        damage=15.0, chip_damage=3.0, knockback_x=5.6, launch_y=5.4,
+        hit_stun=0.52, hit_level="mid", limb="rear_foot",
+        hitbox_radius=0.56, meter_gain=16.0
     ),
     "KICK": MoveSpec(
-        name="KICK", startup=0.13, active=0.14, recovery=0.22,
-        damage=14.0, chip_damage=2.5, knockback_x=4.8, launch_y=2.2,
-        hit_stun=0.38, hit_level="mid", limb="rear_foot",
-        hitbox_radius=0.46, meter_gain=14.0
+        name="KICK", startup=0.11, active=0.15, recovery=0.21,
+        damage=14.0, chip_damage=2.5, knockback_x=4.6, launch_y=2.4,
+        hit_stun=0.40, hit_level="mid", limb="rear_foot",
+        hitbox_radius=0.54, meter_gain=14.0
     ),
     "UPPERCUT": MoveSpec(
-        name="UPPERCUT", startup=0.11, active=0.15, recovery=0.28,
-        damage=19.0, chip_damage=3.5, knockback_x=3.6, launch_y=9.4,
-        hit_stun=0.55, hit_level="mid", limb="rear_fist",
-        hitbox_radius=0.48, meter_gain=18.0
+        name="UPPERCUT", startup=0.10, active=0.16, recovery=0.27,
+        damage=19.0, chip_damage=3.5, knockback_x=3.5, launch_y=9.6,
+        hit_stun=0.56, hit_level="mid", limb="rear_fist",
+        hitbox_radius=0.54, meter_gain=18.0
     ),
     "SWEEP": MoveSpec(
-        name="SWEEP", startup=0.12, active=0.14, recovery=0.25,
-        damage=12.0, chip_damage=2.0, knockback_x=1.8, launch_y=4.2,
-        hit_stun=0.50, hit_level="low", limb="rear_foot",
-        hitbox_radius=0.48, meter_gain=12.0
+        name="SWEEP", startup=0.11, active=0.15, recovery=0.24,
+        damage=12.0, chip_damage=2.0, knockback_x=1.8, launch_y=4.4,
+        hit_stun=0.52, hit_level="low", limb="rear_foot",
+        hitbox_radius=0.52, meter_gain=12.0
     ),
     "SPECIAL": MoveSpec(
         name="SPECIAL", startup=0.18, active=0.10, recovery=0.28,
@@ -1324,8 +1331,10 @@ class Fighter:
         self.projectile_spawned = False
         self.signature_triggered = False
         self.combo_queued = False
+        self.queued_next_move: str | None = None
         self.combo_count = 0
         self.combo_timer = 0.0
+        self._opp_gap = 4.0
 
         self.crouching = False
         self.blocking = False
@@ -1339,6 +1348,7 @@ class Fighter:
 
         # Impact recoil & hit-stop micro-shudder state
         self.hit_zone = "mid"
+        self.hit_twist = 1.0
         self.hit_jolt_timer = 0.0
         self.hit_jolt_phase = 0.0
         self.block_recoil_timer = 0.0
@@ -1438,9 +1448,20 @@ class Fighter:
         ):
             return
 
-        if self.state == "ATTACK" and self.current_move and self.current_move.name == "PUNCH":
-            if cmd.get("punch") and self.state_time > 0.06:
-                self.combo_queued = True
+        # Fluid Martial-Arts Chain Cancels: PUNCH -> COMBO_PUNCH -> COMBO_FINISHER (or Kick / Sweep / Uppercut ender!)
+        if self.state == "ATTACK" and self.current_move and self.current_move.name in ("PUNCH", "COMBO_PUNCH"):
+            if self.state_time > 0.045:
+                mv_cur = self.current_move.name
+                want_d = bool(cmd.get("down")) and self.on_ground
+                if cmd.get("uppercut") or (want_d and cmd.get("punch")):
+                    self.queued_next_move = "UPPERCUT"
+                elif want_d and cmd.get("kick"):
+                    self.queued_next_move = "SWEEP"
+                elif cmd.get("kick"):
+                    self.queued_next_move = "KICK" if mv_cur == "PUNCH" else "COMBO_FINISHER"
+                elif cmd.get("punch"):
+                    self.combo_queued = True
+                    self.queued_next_move = "COMBO_PUNCH" if mv_cur == "PUNCH" else "COMBO_FINISHER"
             return
 
         if self.state == "ATTACK":
@@ -1519,9 +1540,10 @@ class Fighter:
         self.projectile_spawned = False
         self.signature_triggered = False
         self.combo_queued = False
+        self.queued_next_move = None
         self.blocking = False
 
-        if move_key in ("PUNCH", "COMBO_PUNCH", "KICK", "UPPERCUT", "SWEEP", "XRAY"):
+        if move_key in ("PUNCH", "COMBO_PUNCH", "COMBO_FINISHER", "KICK", "UPPERCUT", "SWEEP", "XRAY"):
             sfx_out.append("whoosh")
 
         if self.on_ground:
@@ -1539,8 +1561,15 @@ class Fighter:
                 else:
                     self.vx = 0.0
             else:
-                lunge = {"PUNCH": 1.2, "COMBO_PUNCH": 2.2, "KICK": 2.0, "UPPERCUT": 1.6, "XRAY": 5.5}.get(move_key, 0.0)
-                self.vx = self.facing * lunge
+                base_lunge = {
+                    "PUNCH": 2.1, "COMBO_PUNCH": 3.0, "COMBO_FINISHER": 4.2,
+                    "KICK": 2.9, "UPPERCUT": 2.4, "SWEEP": 1.6, "XRAY": 6.4,
+                }.get(move_key, 0.0)
+                # Proximity Footwork Magnetism: smoothly closes whiff gaps when within striking zone!
+                mag_boost = 0.0
+                if base_lunge > 0.0 and 0.80 < self._opp_gap < 2.40:
+                    mag_boost = min(5.4, (self._opp_gap - 0.80) * 3.85)
+                self.vx = self.facing * (base_lunge + mag_boost)
 
     def update(self, dt: float, opponent: "Fighter", fx: CombatFXSystem,
                sfx_out: list[str] | None = None, callout_out: list[str] | None = None,
@@ -1550,6 +1579,7 @@ class Fighter:
 
         self.anim_clock += dt
         self.state_time += dt
+        self._opp_gap = abs(opponent.x - self.x)
 
         if self.display_hp > self.hp:
             self.display_hp = max(self.hp, self.display_hp - 28.0 * dt)
@@ -1665,22 +1695,30 @@ class Fighter:
                             fx.spawn_shockwave(opponent.x, 0.03, 0.0, (0.35, 1.0, 0.55), max_scale=1.35, ground=True)
                             callout_out.append("TELEKINETIC SLAM!")
 
-        # Complete Attack / Combo Chain
+        # Complete Attack / Fast Hit-Confirm Combo Cancel Chain!
         if self.state == "ATTACK" and self.current_move is not None:
             mv = self.current_move
             is_slide = (mv.name == "SIGNATURE" and self.archetype in ("subzero", "reptile", "raiden"))
             if self.on_ground and not is_slide:
-                self.vx *= max(0.0, 1.0 - 9.0 * dt)
+                damp = 3.0 if self.state_time <= (mv.startup + mv.active * 0.65) else 11.5
+                self.vx *= max(0.0, 1.0 - damp * dt)
             elif is_slide and self.state_time > mv.startup + mv.active:
                 self.vx *= max(0.0, 1.0 - 12.0 * dt)
 
-            if self.state_time >= mv.total_time:
-                if self.combo_queued and mv.name == "PUNCH":
-                    self._start_move("COMBO_PUNCH", sfx_out)
-                else:
-                    self.current_move = None
-                    self.state = "IDLE" if self.on_ground else "JUMP"
-                    self.state_time = 0.0
+            next_mv = self.queued_next_move or ("COMBO_PUNCH" if (self.combo_queued and mv.name == "PUNCH") else None)
+            cancel_ready = (
+                next_mv is not None
+                and (
+                    (self.move_has_hit and self.state_time >= mv.startup + mv.active * 0.60)
+                    or (self.state_time >= mv.total_time * 0.80)
+                )
+            )
+            if cancel_ready:
+                self._start_move(next_mv, sfx_out)
+            elif self.state_time >= mv.total_time:
+                self.current_move = None
+                self.state = "IDLE" if self.on_ground else "JUMP"
+                self.state_time = 0.0
 
         elif self.state == "HIT_STUN":
             self.vx *= max(0.0, 1.0 - 6.5 * dt)
@@ -1927,48 +1965,62 @@ class Fighter:
             ext_pos = max(0.0, ext)
 
             if mv.name == "PUNCH":
-                # Snappy Martial-Arts Lead Jab (l_ arm whips forward into +X!)
-                pose["pelvis_y"] = 0.88 - 0.03 * ext_pos
-                pose["pelvis_lean"] = 5.0 + 8.0 * ext
-                pose["body_yaw"] = 24.0 - 30.0 * ext
-                pose["torso_yaw"] = -12.0 + 26.0 * ext
-                pose["torso_pitch"] = 7.0 + 8.0 * ext_pos
-                pose["l_sh_pitch"] = 44.0 + 48.0 * ext
+                # Full-Extension Snap Lead Jab with Shoulder Drive & Tight Chin Guard!
+                pose["pelvis_y"] = 0.88 - 0.04 * ext_pos
+                pose["pelvis_lean"] = 6.0 + 13.0 * ext
+                pose["body_yaw"] = 24.0 - 36.0 * ext
+                pose["torso_yaw"] = -12.0 + 30.0 * ext
+                pose["torso_pitch"] = 7.0 + 13.0 * ext_pos
+                pose["l_sh_pitch"] = 44.0 + 52.0 * ext
                 pose["l_sh_roll"] = 14.0 * (1.0 - ext_pos)
-                pose["l_elb"] = 82.0 * (1.0 - 0.91 * ext_pos) + 18.0 * wind
-                pose["r_sh_pitch"] = 26.0 - 16.0 * ext_pos
-                pose["r_elb"] = 112.0
-                pose["l_hip"] = 18.0 + 12.0 * ext_pos
-                pose["l_knee"] = -22.0 - 12.0 * ext_pos
+                pose["l_elb"] = 82.0 * (1.0 - 0.96 * ext_pos) + 18.0 * wind
+                pose["r_sh_pitch"] = 34.0 - 12.0 * ext_pos
+                pose["r_elb"] = 118.0
+                pose["l_hip"] = 18.0 + 18.0 * ext_pos
+                pose["l_knee"] = -22.0 - 16.0 * ext_pos
 
             elif mv.name == "COMBO_PUNCH":
-                # Full Hip-Torque Rear Cross Power Punch (chest opens heroically toward camera!)
-                pose["pelvis_y"] = 0.86 - 0.04 * ext_pos
-                pose["pelvis_lean"] = 5.0 + 14.0 * ext
-                pose["body_yaw"] = 24.0 + 36.0 * ext
-                pose["torso_yaw"] = -12.0 - 24.0 * ext
-                pose["torso_pitch"] = 7.0 + 14.0 * ext_pos
-                pose["r_sh_pitch"] = 26.0 + 68.0 * ext
+                # Deep Hip-Torque Rear Cross Power Straight (full reach into opponent's chest/jaw!)
+                pose["pelvis_y"] = 0.85 - 0.05 * ext_pos
+                pose["pelvis_lean"] = 6.0 + 18.0 * ext
+                pose["body_yaw"] = 24.0 + 42.0 * ext
+                pose["torso_yaw"] = -12.0 - 28.0 * ext
+                pose["torso_pitch"] = 8.0 + 18.0 * ext_pos
+                pose["r_sh_pitch"] = 26.0 + 72.0 * ext
                 pose["r_sh_roll"] = -16.0 * (1.0 - ext_pos)
-                pose["r_elb"] = 102.0 * (1.0 - 0.92 * ext_pos) + 16.0 * wind
-                pose["l_sh_pitch"] = 44.0 - 34.0 * ext_pos
-                pose["l_elb"] = 108.0
-                pose["l_hip"] = 28.0 * ext_pos + 14.0
-                pose["l_knee"] = -34.0
-                pose["r_hip"] = -20.0 - 16.0 * ext_pos
+                pose["r_elb"] = 102.0 * (1.0 - 0.96 * ext_pos) + 16.0 * wind
+                pose["l_sh_pitch"] = 44.0 - 38.0 * ext_pos
+                pose["l_elb"] = 114.0
+                pose["l_hip"] = 34.0 * ext_pos + 14.0
+                pose["l_knee"] = -38.0
+                pose["r_hip"] = -20.0 - 20.0 * ext_pos
+
+            elif mv.name == "COMBO_FINISHER":
+                # 3rd-Hit Spinning Martial-Arts Tornado Hook Kick Launcher!
+                spin_u = min(1.0, st / max(mv.startup + mv.active, 0.001))
+                pose["pelvis_y"] = 0.96 + 0.14 * math.sin(spin_u * math.pi)
+                pose["pelvis_lean"] = -32.0 * ext_pos
+                pose["torso_pitch"] = -22.0 * ext_pos
+                pose["body_yaw"] = 24.0 + 360.0 * (spin_u ** 0.85)
+                pose["r_hip"] = -18.0 + 68.0 * wind + 130.0 * ext_pos
+                pose["r_knee"] = -88.0 * wind - 10.0 * (1.0 - 0.94 * ext_pos)
+                pose["l_hip"] = 22.0 - 16.0 * ext_pos
+                pose["l_knee"] = -32.0
+                pose["l_sh_pitch"] = 68.0; pose["l_elb"] = 88.0
+                pose["r_sh_pitch"] = -24.0 * ext_pos; pose["r_elb"] = 72.0
 
             elif mv.name == "KICK":
-                # Chambered High Roundhouse / Side Kick with open chest toward camera!
-                pose["pelvis_y"] = 0.90 + 0.04 * ext_pos
-                pose["pelvis_lean"] = -28.0 * ext_pos + 8.0 * wind
-                pose["torso_pitch"] = -18.0 * ext_pos
-                pose["body_yaw"] = 24.0 + 32.0 * ext
-                pose["r_hip"] = -20.0 + 75.0 * wind + 122.0 * ext_pos
-                pose["r_knee"] = -95.0 * wind - 16.0 * (1.0 - 0.92 * ext_pos)
-                pose["l_hip"] = 10.0 - 12.0 * ext_pos
+                # Chambered High Roundhouse / Side Kick with full hip extension & counter-balance!
+                pose["pelvis_y"] = 0.91 + 0.05 * ext_pos
+                pose["pelvis_lean"] = -30.0 * ext_pos + 8.0 * wind
+                pose["torso_pitch"] = -20.0 * ext_pos
+                pose["body_yaw"] = 24.0 + 36.0 * ext
+                pose["r_hip"] = -20.0 + 75.0 * wind + 126.0 * ext_pos
+                pose["r_knee"] = -95.0 * wind - 12.0 * (1.0 - 0.95 * ext_pos)
+                pose["l_hip"] = 10.0 - 14.0 * ext_pos
                 pose["l_knee"] = -18.0
-                pose["l_sh_pitch"] = 58.0; pose["l_elb"] = 96.0
-                pose["r_sh_pitch"] = 18.0 - 28.0 * ext_pos; pose["r_elb"] = 78.0
+                pose["l_sh_pitch"] = 62.0; pose["l_elb"] = 96.0
+                pose["r_sh_pitch"] = 18.0 - 32.0 * ext_pos; pose["r_elb"] = 76.0
 
             elif mv.name == "UPPERCUT":
                 # Deep Crouch Coil -> Explosive Skyward Dragon Uppercut (chest & glowing eyes face camera!)
@@ -2072,14 +2124,15 @@ class Fighter:
             else:
                 recoil = max(0.0, 1.0 - st / max(dur, 0.1)) ** 0.75
                 if self.hit_zone == "high":
-                    # Violent head-snap & upper-spine whiplash!
-                    pose["pelvis_lean"] = -12.0 * recoil
-                    pose["torso_pitch"] = -32.0 * recoil
-                    pose["torso_yaw"] = 22.0 * recoil
-                    pose["head_pitch"] = -38.0 * recoil
-                    pose["l_sh_pitch"] = 68.0 * recoil + 18.0
-                    pose["r_sh_pitch"] = 58.0 * recoil + 14.0
-                    pose["l_elb"] = 48.0; pose["r_elb"] = 52.0
+                    # Violent 3D head-snap & directional upper-spine whiplash!
+                    pose["pelvis_lean"] = -14.0 * recoil
+                    pose["torso_pitch"] = -34.0 * recoil
+                    pose["torso_yaw"] = 28.0 * recoil * self.hit_twist
+                    pose["head_yaw"] = 22.0 * recoil * self.hit_twist
+                    pose["head_pitch"] = -40.0 * recoil
+                    pose["l_sh_pitch"] = 72.0 * recoil + 18.0
+                    pose["r_sh_pitch"] = 62.0 * recoil + 14.0
+                    pose["l_elb"] = 46.0; pose["r_elb"] = 50.0
                 elif self.hit_zone == "low":
                     # Buckled knees from low sweep / shin kick
                     pose["pelvis_y"] = 0.90 - 0.14 * recoil
@@ -2498,7 +2551,10 @@ def resolve_combat(
 
         if (center.x - cx) ** 2 + (center.y - cy) ** 2 <= rad * rad:
             attacker.move_has_hit = True
-            _apply_hit(attacker, defender, mv, center.x, center.y, fx, events, finish_him_window, sfx_out)
+            # Place sparks & shockwave directly on the physical 3D contact surface of the defender!
+            imp_x = 0.38 * float(center.x) + 0.62 * cx
+            imp_y = 0.50 * (float(center.y) + cy)
+            _apply_hit(attacker, defender, mv, imp_x, imp_y, fx, events, finish_him_window, sfx_out)
 
     for p in fx.projectiles:
         if not p.alive:
@@ -2598,21 +2654,32 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
         events["shake"] = max(events["shake"], 0.10)
         return
 
-    defender.hp = max(0.0, defender.hp - mv.damage)
+    # Counter-Hit Detection: interrupting an opponent's attack startup/active frames!
+    is_counter = (defender.state == "ATTACK" and defender.current_move is not None and not finish_him_window)
+    dmg_mult = 1.20 if is_counter else 1.0
+
+    defender.hp = max(0.0, defender.hp - mv.damage * dmg_mult)
     defender.freeze_timer = 0.0
     defender.stealth_timer = 0.0
-    if attacker.archetype == "raiden" and mv.name in ("SIGNATURE", "UPPERCUT", "XRAY"):
+    if attacker.archetype == "raiden" and mv.name in ("SIGNATURE", "UPPERCUT", "XRAY", "COMBO_FINISHER"):
         defender.shock_timer = 1.6
     attacker.meter = min(Fighter.MAX_METER, attacker.meter + mv.meter_gain)
     defender.meter = min(Fighter.MAX_METER, defender.meter + mv.damage * 0.45)
 
     attacker.combo_count = attacker.combo_count + 1 if attacker.combo_timer > 0.0 else 1
-    attacker.combo_timer = 1.35
+    attacker.combo_timer = 1.45
+    attacker.hit_jolt_timer = max(attacker.hit_jolt_timer, 0.045)  # Tactile attacker hit-confirm snap!
 
-    heavy = mv.name in ("UPPERCUT", "KICK", "XRAY", "SWEEP", "SIGNATURE")
+    heavy = mv.name in ("UPPERCUT", "KICK", "COMBO_FINISHER", "XRAY", "SWEEP", "SIGNATURE") or is_counter
     defender.hit_zone = "high" if mv.name in ("PUNCH", "UPPERCUT") else mv.hit_level
-    defender.hit_jolt_timer = 0.14 if heavy else 0.08
+    defender.hit_twist = -1.0 if mv.limb.startswith("rear") else 1.0
+    defender.hit_jolt_timer = 0.16 if heavy else 0.095
     defender.bounced_on_deck = False
+
+    if is_counter:
+        events["callout"] = "COUNTER HIT!"
+    elif mv.name == "COMBO_FINISHER" and attacker.combo_count >= 3:
+        events["callout"] = f"{attacker.combo_count}-HIT KOMBO!"
 
     # Directional blood droplets (stamp persistent decals on stone floor!) + HDR impact sparks
     fx.spawn_burst(
@@ -2656,7 +2723,7 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
             attacker, defender,
             attacker.facing * max(mv.knockback_x, 5.5),
             max(mv.launch_y, 9.5),
-            finish_him_window and mv.name in ("UPPERCUT", "XRAY", "KICK"),
+            finish_him_window and mv.name in ("UPPERCUT", "XRAY", "KICK", "COMBO_FINISHER"),
             events,
         )
         return
@@ -2666,7 +2733,7 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
     if mv.launch_y > 0.5:
         defender.vy = mv.launch_y
         defender.y += 0.03
-        defender.state = "KNOCKDOWN" if mv.name in ("UPPERCUT", "SWEEP", "XRAY", "SIGNATURE") else "HIT_STUN"
+        defender.state = "KNOCKDOWN" if mv.name in ("UPPERCUT", "SWEEP", "XRAY", "SIGNATURE", "COMBO_FINISHER") else "HIT_STUN"
     else:
         defender.state = "HIT_STUN"
     defender.state_time = 0.0

@@ -12,3 +12,9 @@ Thumbs.db
 # Large / copyrighted local background music (game falls back to procedural mk_bgm.wav)
 resources/audio/youtube_bgm.wav
 resources/audio/youtube_bgm_balanced.wav
+
+# Personal study notes & viva guides (kept outside repository)
+*Discussion_Guide*
+*Viva_Study*
+*Code_Reference.pdf
+TA_DISCUSSION*
