@@ -141,8 +141,8 @@ MOVES = {
     ),
     "COMBO_PUNCH": MoveSpec(
         name="COMBO_PUNCH", startup=0.06, active=0.13, recovery=0.17,
-        damage=10.5, chip_damage=2.0, knockback_x=1.45, launch_y=0.6,
-        hit_stun=0.36, hit_level="mid", limb="rear_fist",
+        damage=10.5, chip_damage=2.0, knockback_x=1.25, launch_y=0.0,
+        hit_stun=0.38, hit_level="mid", limb="rear_fist",
         hitbox_radius=0.48, meter_gain=11.0
     ),
     "COMBO_FINISHER": MoveSpec(
@@ -626,6 +626,8 @@ class HarpoonSpear:
                 else:
                     # IMPALED! "GET OVER HERE!!"
                     self.state = "REELING"
+                    self.owner.combo_count = self.owner.combo_count + 1 if self.owner.combo_timer > 0.0 else 1
+                    self.owner.combo_timer = 2.15
                     self.target.hp = max(1.0, self.target.hp - 9.0)
                     self.target.freeze_timer = 0.0
                     self.target.current_move = None
@@ -1448,20 +1450,30 @@ class Fighter:
         ):
             return
 
-        # Fluid Martial-Arts Chain Cancels: PUNCH -> COMBO_PUNCH -> COMBO_FINISHER (or Kick / Sweep / Uppercut ender!)
-        if self.state == "ATTACK" and self.current_move and self.current_move.name in ("PUNCH", "COMBO_PUNCH"):
+        # Fluid Martial-Arts Chain & Special Cancels:
+        # PUNCH / COMBO_PUNCH / KICK -> Normal Chains OR Special / Signature / Arcane / X-Ray Cancels!
+        if self.state == "ATTACK" and self.current_move and self.current_move.name in ("PUNCH", "COMBO_PUNCH", "KICK"):
             if self.state_time > 0.045:
                 mv_cur = self.current_move.name
                 want_d = bool(cmd.get("down")) and self.on_ground
-                if cmd.get("uppercut") or (want_d and cmd.get("punch")):
-                    self.queued_next_move = "UPPERCUT"
-                elif want_d and cmd.get("kick"):
-                    self.queued_next_move = "SWEEP"
-                elif cmd.get("kick"):
-                    self.queued_next_move = "KICK" if mv_cur == "PUNCH" else "COMBO_FINISHER"
-                elif cmd.get("punch"):
-                    self.combo_queued = True
-                    self.queued_next_move = "COMBO_PUNCH" if mv_cur == "PUNCH" else "COMBO_FINISHER"
+                if cmd.get("xray") and self.meter >= MOVES["XRAY"].meter_cost:
+                    self.queued_next_move = "XRAY"
+                elif cmd.get("arcane") and self.meter >= MOVES["ARCANE"].meter_cost:
+                    self.queued_next_move = "ARCANE"
+                elif cmd.get("signature") and self.meter >= MOVES["SIGNATURE"].meter_cost:
+                    self.queued_next_move = "SIGNATURE"
+                elif cmd.get("special") and self.meter >= MOVES["SPECIAL"].meter_cost:
+                    self.queued_next_move = "SPECIAL"
+                elif mv_cur in ("PUNCH", "COMBO_PUNCH"):
+                    if cmd.get("uppercut") or (want_d and cmd.get("punch")):
+                        self.queued_next_move = "UPPERCUT"
+                    elif want_d and cmd.get("kick"):
+                        self.queued_next_move = "SWEEP"
+                    elif cmd.get("kick"):
+                        self.queued_next_move = "KICK" if mv_cur == "PUNCH" else "COMBO_FINISHER"
+                    elif cmd.get("punch"):
+                        self.combo_queued = True
+                        self.queued_next_move = "COMBO_PUNCH" if mv_cur == "PUNCH" else "COMBO_FINISHER"
             return
 
         if self.state == "ATTACK":
@@ -1591,7 +1603,15 @@ class Fighter:
 
         if self.combo_timer > 0.0:
             self.combo_timer = max(0.0, self.combo_timer - dt)
-            if self.combo_timer <= 0.0:
+            # Reset combo counter once the opponent has genuinely recovered to neutral/actionable play!
+            opp_neutral = (
+                opponent.freeze_timer <= 0.0
+                and opponent.tk_lift_timer <= 0.0
+                and opponent.state in ("IDLE", "WALK_FWD", "WALK_BACK", "CROUCH", "BLOCK", "JUMP", "ATTACK")
+                and opponent.state_time > 0.10
+            )
+            if self.combo_timer <= 0.0 or opp_neutral:
+                self.combo_timer = 0.0
                 self.combo_count = 0
 
         if self.burn_timer > 0.0:
@@ -1706,13 +1726,17 @@ class Fighter:
                 self.vx *= max(0.0, 1.0 - 12.0 * dt)
 
             next_mv = self.queued_next_move or ("COMBO_PUNCH" if (self.combo_queued and mv.name == "PUNCH") else None)
-            cancel_ready = (
-                next_mv is not None
-                and (
-                    (self.move_has_hit and self.state_time >= mv.startup + mv.active * 0.60)
-                    or (self.state_time >= mv.total_time * 0.80)
+            is_special_cancel = next_mv in ("SPECIAL", "SIGNATURE", "ARCANE", "XRAY")
+            if mv.name == "KICK" or is_special_cancel:
+                cancel_ready = (next_mv is not None and self.move_has_hit and self.state_time >= mv.startup + mv.active * 0.55)
+            else:
+                cancel_ready = (
+                    next_mv is not None
+                    and (
+                        (self.move_has_hit and self.state_time >= mv.startup + mv.active * 0.55)
+                        or (self.state_time >= mv.total_time * 0.80)
+                    )
                 )
-            )
             if cancel_ready:
                 self._start_move(next_mv, sfx_out)
             elif self.state_time >= mv.total_time:
@@ -1781,8 +1805,12 @@ class Fighter:
                         self.vy = 0.0
                         if impact_vy < -7.5:
                             fx.spawn_shockwave(self.x, 0.015, 0.0, (0.55, 0.56, 0.64), max_scale=0.85, duration=0.20, ground=True)
-                        if self.state == "JUMP":
+                        if self.state == "JUMP" or (
+                            self.state == "ATTACK" and self.current_move and self.current_move.name in ("PUNCH", "KICK")
+                        ):
+                            self.current_move = None
                             self.state = "IDLE"
+                            self.state_time = 0.0
                             self.vx = 0.0
 
             self.x += self.vx * dt
@@ -2586,6 +2614,8 @@ def resolve_combat(
                 dmg_map = {"fire": 14.0, "ice": 10.0, "acid": 9.0, "soul": 15.0, "lightning": 14.0}
                 defender.hp = max(0.0, defender.hp - dmg_map.get(p.kind, 12.0))
                 attacker.meter = min(Fighter.MAX_METER, attacker.meter + 10.0)
+                attacker.combo_count = attacker.combo_count + 1 if attacker.combo_timer > 0.0 else 1
+                attacker.combo_timer = 2.05 if p.kind == "ice" else 1.55
                 defender.hit_jolt_timer = 0.12
                 defender.hit_zone = "mid"
                 fx.spawn_shockwave(p.x, p.y, 0.08, outer_c, max_scale=1.45, duration=0.25)
@@ -2667,7 +2697,7 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
     defender.meter = min(Fighter.MAX_METER, defender.meter + mv.damage * 0.45)
 
     attacker.combo_count = attacker.combo_count + 1 if attacker.combo_timer > 0.0 else 1
-    attacker.combo_timer = 1.45
+    attacker.combo_timer = 1.65
     attacker.hit_jolt_timer = max(attacker.hit_jolt_timer, 0.045)  # Tactile attacker hit-confirm snap!
 
     heavy = mv.name in ("UPPERCUT", "KICK", "COMBO_FINISHER", "XRAY", "SWEEP", "SIGNATURE") or is_counter
@@ -2677,8 +2707,8 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
     defender.bounced_on_deck = False
 
     if is_counter:
-        events["callout"] = "COUNTER HIT!"
-    elif mv.name == "COMBO_FINISHER" and attacker.combo_count >= 3:
+        events["callout"] = f"COUNTER HIT! ({attacker.combo_count}-HIT)" if attacker.combo_count >= 3 else "COUNTER HIT!"
+    elif attacker.combo_count >= 3:
         events["callout"] = f"{attacker.combo_count}-HIT KOMBO!"
 
     # Directional blood droplets (stamp persistent decals on stone floor!) + HDR impact sparks
@@ -2728,16 +2758,24 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
         )
         return
 
+    is_jump_in_strike = (not attacker.on_ground) and mv.name in ("KICK", "PUNCH") and defender.on_ground
     defender.current_move = None
-    defender.vx = attacker.facing * mv.knockback_x
-    if mv.launch_y > 0.5:
-        defender.vy = mv.launch_y
-        defender.y += 0.03
-        defender.state = "KNOCKDOWN" if mv.name in ("UPPERCUT", "SWEEP", "XRAY", "SIGNATURE", "COMBO_FINISHER") else "HIT_STUN"
-    else:
+    if is_jump_in_strike:
+        # Classic MK Jump-In Hit Stagger: keeps defender grounded in front for a seamless ground combo link!
+        defender.vx = attacker.facing * 1.05
         defender.state = "HIT_STUN"
-    defender.state_time = 0.0
-    defender._stun_duration = mv.hit_stun
+        defender.state_time = 0.0
+        defender._stun_duration = 0.45
+    else:
+        defender.vx = attacker.facing * mv.knockback_x
+        if mv.launch_y > 0.5:
+            defender.vy = mv.launch_y
+            defender.y += 0.03
+            defender.state = "KNOCKDOWN" if mv.name in ("UPPERCUT", "SWEEP", "XRAY", "SIGNATURE", "COMBO_FINISHER") else "HIT_STUN"
+        else:
+            defender.state = "HIT_STUN"
+        defender.state_time = 0.0
+        defender._stun_duration = mv.hit_stun
 
 
 def _handle_ko_or_finisher(attacker: Fighter, defender: Fighter,

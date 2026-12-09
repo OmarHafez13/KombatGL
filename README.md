@@ -45,8 +45,8 @@ The AI opponent (`ai_fighter.py` & `train_ai.py`) runs a 2-layer `PolicyMLP` tra
 | Difficulty | Persona | Behavioral Profile & Tactical Capabilities |
 | :--- | :--- | :--- |
 | **Easy** | `NOVICE BRAWLER` | Eager single-hit brawler (`max_combo_hits = 1`) that favors straightforward walk-ins and basic punches/kicks. Never crouch-blocks low sweeps (`0%` low-guard read), does not cancel into specials or X-Rays, and leaves natural rookie openings after whiffed attacks. |
-| **Medium** | `TACTICAL DUELIST` | Disciplined martial artist (`max_combo_hits = 2`) that expresses its chosen warrior's authentic archetype—Scorpion fishes for mid-range Spear Pulls, Sub-Zero controls space with Ice Orbs & Glacial Slides, Raiden zones with Electro Orbs & Sky Thunderbolts, Reptile rushes down with Stealth, and Ermac punishes approaches with Telekinetic Slams. |
-| **Hard** | `ADAPTIVE GRANDMASTER` | Executes full **3-hit Tornado Finisher & Uppercut conversions**, hit-confirms frozen/telekinetically lifted targets into X-Ray Bone-Breakers, blocks low sweeps dynamically (`92%`), and runs the **Online 5-Habit Player Pattern Learner** to counter human habits live. |
+| **Medium** | `TACTICAL DUELIST` | Disciplined martial artist (`max_combo_hits = 2`) that expresses its chosen warrior's authentic archetype—rotating 2-hit combos and occasional signature cancels while spacing with Spear Pulls, Ice Orbs & Glacial Slides, Electro Orbs & Sky Thunderbolts, Stealth rushdowns, and Telekinetic Slams. |
+| **Hard** | `ADAPTIVE GRANDMASTER` | Executes **multi-route hit-confirmed 3-to-7 hit combos** (linking *Flying Jump-In Kicks*, *Jab -> Cross -> Signature / Arcane / X-Ray Cancels*, and *Spear / Ice-Freeze stun conversions*), audibles mid-string into *Low Sweeps* on standing block, aborts whiffed strings, enforces **Anti-Spam Move Freshness & Okizeme Wakeup Spacing**, and runs the **Online 5-Habit Player Pattern Learner**. |
 
 #### How Hard Mode Adapts Live (`ONLINE HABIT ADAPTATION RADAR`)
 Press **`B`** (or **Share/Create** on PS4/PS5) during any match to watch the AI's 9 live action probabilities alongside its 5-bar habit tracker (trigger threshold at `30%`):
