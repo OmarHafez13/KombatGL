@@ -179,13 +179,13 @@ MOVES = {
         name="SIGNATURE", startup=0.12, active=0.26, recovery=0.22,
         damage=13.0, chip_damage=2.5, knockback_x=2.6, launch_y=5.8,
         hit_stun=0.48, hit_level="low", limb="lead_foot",
-        hitbox_radius=0.48, meter_gain=0.0, meter_cost=25.0
+        hitbox_radius=0.48, meter_gain=0.0, meter_cost=30.0
     ),
     "ARCANE": MoveSpec(
         name="ARCANE", startup=0.16, active=0.22, recovery=0.24,
         damage=0.0, chip_damage=0.0, knockback_x=0.0, launch_y=0.0,
         hit_stun=0.0, hit_level="mid", limb="none",
-        hitbox_radius=0.0, meter_gain=0.0, meter_cost=28.0
+        hitbox_radius=0.0, meter_gain=0.0, meter_cost=35.0
     ),
     "XRAY": MoveSpec(
         name="XRAY", startup=0.14, active=0.18, recovery=0.30,
@@ -193,6 +193,14 @@ MOVES = {
         hit_stun=0.75, hit_level="mid", limb="rear_fist",
         hitbox_radius=0.56, meter_gain=0.0, meter_cost=75.0, triggers_xray=True
     ),
+}
+
+# Per-ability cooldowns (seconds) so specials, signatures, arcane arts & X-Rays stay tactical!
+ABILITY_COOLDOWNS = {
+    "SPECIAL":   3.5,
+    "SIGNATURE": 5.0,
+    "ARCANE":    7.5,
+    "XRAY":     12.0,
 }
 
 
@@ -613,9 +621,9 @@ class HarpoonSpear:
                 self.state = "RETRACT"
                 return
 
-            # Check hit against opponent!
+            # Check hit against opponent (passes harmlessly over knocked-down / waking-up targets)!
             x0, x1, y0, y1 = self.target.hurtbox_bounds()
-            if x0 <= self.tip_x <= x1 and y0 <= self.tip_y <= y1 and self.target.state != "KO":
+            if x0 <= self.tip_x <= x1 and y0 <= self.tip_y <= y1 and not self.target.is_invulnerable:
                 if self.target.blocking:
                     self.target.block_recoil_timer = 0.20
                     sfx_out.append("block")
@@ -729,8 +737,8 @@ class ArcaneAnomaly:
             dc, dem = decal_cfg.get(self.kind, ((0.06, 0.06, 0.08), (0.2, 0.4, 0.6)))
             fx.spawn_decal(self.x, 0.0, dc, emissive=dem, radius=0.68, alpha=0.80)
 
-            # Hit detection against opponent within arcane eruption cylinder!
-            if self.target.state != "KO" and abs(self.target.x - self.x) <= 1.25 and self.target.y <= 2.45:
+            # Hit detection against opponent within arcane eruption cylinder (never locks downed targets)!
+            if not self.target.is_invulnerable and abs(self.target.x - self.x) <= 1.25 and self.target.y <= 2.45:
                 if self.target.blocking:
                     self.target.hp = max(1.0, self.target.hp - 3.5)
                     self.target.block_recoil_timer = 0.24
@@ -768,6 +776,7 @@ class ArcaneAnomaly:
                         self.target.y += 0.03
                         self.target.state = "KNOCKDOWN" if self.target.hp > 0.0 else "KO"
                         self.target.state_time = 0.0
+                        self.target.knockdown_ground_time = 0.0
 
 
 class VerletRibbon:
@@ -1291,7 +1300,7 @@ class CombatFXSystem:
 # Hierarchical 3D Ninja Fighter
 # ---------------------------------------------------------------------------
 class Fighter:
-    MAX_HP = 100.0
+    MAX_HP = 200.0
     MAX_METER = 100.0
 
     def __init__(self, player_id: int, name: str, archetype: str, start_x: float, facing: int):
@@ -1322,7 +1331,10 @@ class Fighter:
 
         self.hp = self.MAX_HP
         self.display_hp = self.MAX_HP
-        self.meter = 40.0                   # Start ready to throw a Spear/Special!
+        self.meter = 30.0
+        self.ability_cooldowns = {k: 0.0 for k in ABILITY_COOLDOWNS}
+        self.wakeup_invuln_timer = 0.0
+        self.knockdown_ground_time = 0.0
 
         self.state = "IDLE"
         self.state_time = 0.0
@@ -1411,6 +1423,18 @@ class Fighter:
     def on_ground(self) -> bool:
         return (not self.pit_falling) and (self.tk_lift_timer <= 0.0) and (self.y <= PitArena.GROUND_Y + 0.001)
 
+    @property
+    def is_invulnerable(self) -> bool:
+        """True while KO'd, knocked down on the floor, or protected by wakeup invulnerability frames."""
+        return self.state in ("KO", "KNOCKDOWN") or self.wakeup_invuln_timer > 0.0
+
+    def can_use_ability(self, move_key: str) -> bool:
+        """Checks both super meter cost AND per-ability cooldown timer."""
+        return (
+            self.meter >= MOVES[move_key].meter_cost
+            and self.ability_cooldowns.get(move_key, 0.0) <= 0.0
+        )
+
     def hurtbox_bounds(self):
         half_w = 0.36
         if self.state in ("KNOCKDOWN", "KO"):
@@ -1456,13 +1480,13 @@ class Fighter:
             if self.state_time > 0.045:
                 mv_cur = self.current_move.name
                 want_d = bool(cmd.get("down")) and self.on_ground
-                if cmd.get("xray") and self.meter >= MOVES["XRAY"].meter_cost:
+                if cmd.get("xray") and self.can_use_ability("XRAY"):
                     self.queued_next_move = "XRAY"
-                elif cmd.get("arcane") and self.meter >= MOVES["ARCANE"].meter_cost:
+                elif cmd.get("arcane") and self.can_use_ability("ARCANE"):
                     self.queued_next_move = "ARCANE"
-                elif cmd.get("signature") and self.meter >= MOVES["SIGNATURE"].meter_cost:
+                elif cmd.get("signature") and self.can_use_ability("SIGNATURE"):
                     self.queued_next_move = "SIGNATURE"
-                elif cmd.get("special") and self.meter >= MOVES["SPECIAL"].meter_cost:
+                elif cmd.get("special") and self.can_use_ability("SPECIAL"):
                     self.queued_next_move = "SPECIAL"
                 elif mv_cur in ("PUNCH", "COMBO_PUNCH"):
                     if cmd.get("uppercut") or (want_d and cmd.get("punch")):
@@ -1482,16 +1506,16 @@ class Fighter:
         want_down = bool(cmd.get("down")) and self.on_ground
         want_block = bool(cmd.get("block")) and self.on_ground
 
-        if cmd.get("xray") and self.meter >= MOVES["XRAY"].meter_cost:
+        if cmd.get("xray") and self.can_use_ability("XRAY"):
             self._start_move("XRAY", sfx_out)
             return
-        if cmd.get("arcane") and self.meter >= MOVES["ARCANE"].meter_cost:
+        if cmd.get("arcane") and self.can_use_ability("ARCANE"):
             self._start_move("ARCANE", sfx_out)
             return
-        if cmd.get("signature") and self.meter >= MOVES["SIGNATURE"].meter_cost:
+        if cmd.get("signature") and self.can_use_ability("SIGNATURE"):
             self._start_move("SIGNATURE", sfx_out)
             return
-        if cmd.get("special") and self.meter >= MOVES["SPECIAL"].meter_cost:
+        if cmd.get("special") and self.can_use_ability("SPECIAL"):
             self._start_move("SPECIAL", sfx_out)
             return
         if cmd.get("uppercut") or (want_down and cmd.get("punch")):
@@ -1545,6 +1569,9 @@ class Fighter:
     def _start_move(self, move_key: str, sfx_out: list[str]):
         mv = MOVES[move_key]
         self.meter = max(0.0, self.meter - mv.meter_cost)
+        if move_key in ABILITY_COOLDOWNS:
+            self.ability_cooldowns[move_key] = ABILITY_COOLDOWNS[move_key]
+        self.wakeup_invuln_timer = 0.0      # Attacking ends wakeup invulnerability fairly
         self.current_move = mv
         self.state = "ATTACK"
         self.state_time = 0.0
@@ -1594,12 +1621,17 @@ class Fighter:
         self._opp_gap = abs(opponent.x - self.x)
 
         if self.display_hp > self.hp:
-            self.display_hp = max(self.hp, self.display_hp - 28.0 * dt)
+            self.display_hp = max(self.hp, self.display_hp - 52.0 * dt)
         else:
             self.display_hp = self.hp
 
         if self.state not in ("KO", "DIZZY"):
-            self.meter = min(self.MAX_METER, self.meter + 3.5 * dt)
+            self.meter = min(self.MAX_METER, self.meter + 2.2 * dt)
+        for ak in self.ability_cooldowns:
+            if self.ability_cooldowns[ak] > 0.0:
+                self.ability_cooldowns[ak] = max(0.0, self.ability_cooldowns[ak] - dt)
+        if self.wakeup_invuln_timer > 0.0:
+            self.wakeup_invuln_timer = max(0.0, self.wakeup_invuln_timer - dt)
 
         if self.combo_timer > 0.0:
             self.combo_timer = max(0.0, self.combo_timer - dt)
@@ -1643,6 +1675,7 @@ class Fighter:
                 self.hp = max(0.0, self.hp - 15.0)
                 self.state = "KNOCKDOWN" if self.hp > 0.0 else "KO"
                 self.state_time = 0.0
+                self.knockdown_ground_time = 0.0
                 sfx_out.append("hit_heavy")
                 fx.spawn_burst(self.x, 0.2, 0.0, (0.95, 0.18, 0.30), count=24, speed=6.5)
             self._update_joint_matrices()
@@ -1701,7 +1734,7 @@ class Fighter:
                     fx.spawn_shockwave(self.x + self.facing * 0.4, 1.05, 0.0, (0.38, 0.90, 1.0), max_scale=1.35, duration=0.22)
                 elif self.archetype == "ermac":
                     sfx_out.append("telekinesis")
-                    if abs(opponent.x - self.x) < 5.2 and opponent.state != "KO":
+                    if abs(opponent.x - self.x) < 5.2 and not opponent.is_invulnerable:
                         if opponent.blocking:
                             opponent.block_recoil_timer = 0.20
                             sfx_out.append("block")
@@ -1752,9 +1785,17 @@ class Fighter:
 
         elif self.state == "KNOCKDOWN":
             self.vx *= max(0.0, 1.0 - 5.5 * dt)
-            if self.state_time >= 0.84 and self.on_ground:
+            if self.on_ground:
+                self.knockdown_ground_time += dt
+            # Guaranteed crisp wakeup + invulnerability frames so a fallen fighter can NEVER be locked down!
+            if (self.on_ground and self.knockdown_ground_time >= 0.54) or self.state_time >= 1.25:
+                self.y = PitArena.GROUND_Y
+                self.vy = 0.0
+                self.vx = 0.0
                 self.state = "IDLE"
                 self.state_time = 0.0
+                self.knockdown_ground_time = 0.0
+                self.wakeup_invuln_timer = 0.48
 
         # Gravity, Ground-Slam Bounce & Stage-Specific Hazard Fatalities!
         if self.pit_falling:
@@ -2200,13 +2241,16 @@ class Fighter:
                     "l_knee": -45.0, "r_knee": -28.0,
                 })
             else:
-                fall = min(1.0, st / 0.22)
+                fall = min(1.0, st / 0.20)
+                if self.state == "KNOCKDOWN" and self.knockdown_ground_time > 0.30:
+                    rise = min(1.0, (self.knockdown_ground_time - 0.30) / 0.24)
+                    fall = max(0.12, 1.0 - rise * 0.88)
                 pose.update({
                     "pelvis_y": 0.90 * (1.0 - fall) + 0.18 * fall,
                     "pelvis_lean": -86.0 * fall,
                     "l_sh_pitch": -25.0 * fall, "r_sh_pitch": -15.0 * fall,
                     "l_hip": 12.0 * (1.0 - fall), "r_hip": -8.0 * (1.0 - fall),
-                    "l_knee": -12.0, "r_knee": -10.0,
+                    "l_knee": -12.0 - 26.0 * (1.0 - fall), "r_knee": -10.0 - 20.0 * (1.0 - fall),
                 })
 
         elif self.state == "VICTORY":
@@ -2370,8 +2414,13 @@ class Fighter:
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
 
-        shader.set_vec3("rimColor", *self.rim_color)
-        shader.set_float("rimStrength", 0.44)
+        if self.wakeup_invuln_timer > 0.0:
+            pulse_inv = 0.55 + 0.45 * math.sin(self.anim_clock * 32.0)
+            shader.set_vec3("rimColor", 0.78, 0.94, 1.0)
+            shader.set_float("rimStrength", 0.55 + 0.45 * pulse_inv)
+        else:
+            shader.set_vec3("rimColor", *self.rim_color)
+            shader.set_float("rimStrength", 0.44)
 
         # Procedural 3D Battle Damage (scratches + blood speculars) & Elemental Surface Coatings!
         dmg_fx = max(0.0, min(1.0, (1.0 - self.hp / self.MAX_HP) * 1.15))
@@ -2567,7 +2616,7 @@ def resolve_combat(
 
     for attacker, defender in ((f1, f2), (f2, f1)):
         hb = attacker.active_hitbox()
-        if hb is None or defender.state in ("KO",):
+        if hb is None or defender.is_invulnerable:
             continue
         center, rad, mv = hb
         x0, x1, y0, y1 = defender.hurtbox_bounds()
@@ -2589,7 +2638,7 @@ def resolve_combat(
             continue
         defender = f2 if p.owner_id == f1.player_id else f1
         attacker = f1 if p.owner_id == f1.player_id else f2
-        if defender.state == "KO":
+        if defender.is_invulnerable:
             continue
 
         x0, x1, y0, y1 = defender.hurtbox_bounds()
@@ -2694,7 +2743,7 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
     if attacker.archetype == "raiden" and mv.name in ("SIGNATURE", "UPPERCUT", "XRAY", "COMBO_FINISHER"):
         defender.shock_timer = 1.6
     attacker.meter = min(Fighter.MAX_METER, attacker.meter + mv.meter_gain)
-    defender.meter = min(Fighter.MAX_METER, defender.meter + mv.damage * 0.45)
+    defender.meter = min(Fighter.MAX_METER, defender.meter + mv.damage * 0.28)
 
     attacker.combo_count = attacker.combo_count + 1 if attacker.combo_timer > 0.0 else 1
     attacker.combo_timer = 1.65
@@ -2772,6 +2821,8 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
             defender.vy = mv.launch_y
             defender.y += 0.03
             defender.state = "KNOCKDOWN" if mv.name in ("UPPERCUT", "SWEEP", "XRAY", "SIGNATURE", "COMBO_FINISHER") else "HIT_STUN"
+            if defender.state == "KNOCKDOWN":
+                defender.knockdown_ground_time = 0.0
         else:
             defender.state = "HIT_STUN"
         defender.state_time = 0.0

@@ -41,13 +41,13 @@ HABIT_KEYS = ("JUMP", "HI-BLK", "CROUCH", "ZONER", "AGGRO")
 MOVE_COOLDOWN_DURATIONS = {
     "PUNCH_CHAIN": 0.75,
     "KICK":        1.15,
-    "SWEEP":       2.20,
-    "UPPERCUT":    2.15,
+    "SWEEP":       2.30,
+    "UPPERCUT":    2.20,
     "JUMP_IN":     2.35,
-    "SPECIAL":     2.55,
-    "SIGNATURE":   3.35,
-    "ARCANE":      4.30,
-    "XRAY":        6.50,
+    "SPECIAL":     3.60,
+    "SIGNATURE":   5.10,
+    "ARCANE":      7.60,
+    "XRAY":       12.00,
 }
 
 DIFFICULTY_PROFILES = {
@@ -130,9 +130,11 @@ def extract_combat_state(me: Fighter, opp: Fighter, projectiles: list[Projectile
                 if p_dist < 6.5:
                     proj_threat = max(proj_threat, 1.0 - p_dist / 6.5)
 
-    can_special = 1.0 if me.meter >= 25.0 else 0.0
-    can_xray = 1.0 if me.meter >= 75.0 else 0.0
-    my_hp = max(0.0, min(1.0, me.hp / 100.0))
+    can_special = 1.0 if (
+        me.can_use_ability("SPECIAL") or me.can_use_ability("SIGNATURE") or me.can_use_ability("ARCANE")
+    ) else 0.0
+    can_xray = 1.0 if me.can_use_ability("XRAY") else 0.0
+    my_hp = max(0.0, min(1.0, me.hp / Fighter.MAX_HP))
     cornered = 1.0 if abs(me.x) > (PitArena.STAGE_RIGHT - 1.4) else 0.0
 
     return np.array([
@@ -359,7 +361,7 @@ class AIFighterController:
             candidates.append(("JAB_ROUNDHOUSE", ["KICK"], 1.1))
             if cd["SWEEP"] <= 0.3:
                 candidates.append(("JAB_SWEEP_MIX", ["SWEEP"], 0.95))
-            if me.meter >= 32.0 and cd["SIGNATURE"] <= 0.0 and not self._stun_extender_used:
+            if me.can_use_ability("SIGNATURE") and cd["SIGNATURE"] <= 0.0 and not self._stun_extender_used:
                 candidates.append(("MED_SIG_CANCEL", ["COMBO_PUNCH", "SIGNATURE"], 0.90))
             if from_stun_or_air:
                 candidates.append(("MED_UPPER_FINISH", ["COMBO_PUNCH", "UPPERCUT"], 1.25))
@@ -371,23 +373,22 @@ class AIFighterController:
             if cd["SWEEP"] <= 0.2 and not from_stun_or_air:
                 candidates.append(("HIGH_MID_LOW", ["COMBO_PUNCH", "SWEEP"], 1.05))
 
-            # Metered Special / Signature / Arcane / X-Ray Hit-Confirm Cancels!
+            # Metered Special / Signature / Arcane / X-Ray Hit-Confirm Cancels (obeys real ability cooldowns!)
             if not self._stun_extender_used:
-                if me.meter >= 25.0 and cd["SIGNATURE"] <= 0.0:
-                    # Scorpion cancels Jab->Cross->Spear Pull (which reels them in for ANOTHER 3-hit ender = 6 hits!)
-                    # Sub-Zero cancels into Glacial Slide, Raiden into Electric Fly, Ermac into Telekinetic Slam!
+                if me.can_use_ability("SIGNATURE") and cd["SIGNATURE"] <= 0.0:
                     sig_w = 1.55 if arch in ("scorpion", "subzero", "raiden", "ermac") else 1.15
                     candidates.append(("SIGNATURE_CANCEL", ["COMBO_PUNCH", "SIGNATURE"], sig_w))
-                if arch == "subzero" and me.meter >= 30.0 and cd["SPECIAL"] <= 0.0:
-                    # Sub-Zero Jab -> Cross -> Ice Freeze Orb -> Shatter Combo!
+                if arch == "subzero" and me.can_use_ability("SPECIAL") and cd["SPECIAL"] <= 0.0:
                     candidates.append(("CRYO_FREEZE_LINK", ["COMBO_PUNCH", "SPECIAL"], 1.35))
-                elif arch == "reptile" and me.meter >= 30.0 and cd["SPECIAL"] <= 0.0:
+                elif arch == "reptile" and me.can_use_ability("SPECIAL") and cd["SPECIAL"] <= 0.0:
                     candidates.append(("VENOM_KICK_CANCEL", ["KICK", "SPECIAL"], 1.20))
 
-            if me.meter >= 32.0 and cd["ARCANE"] <= 0.0:
+            if me.can_use_ability("ARCANE") and cd["ARCANE"] <= 0.0:
                 candidates.append(("ARCANE_CANCEL", ["COMBO_PUNCH", "ARCANE"], 1.30))
 
-            if me.meter >= 75.0 and cd["XRAY"] <= 0.0 and (opp.hp <= 46.0 or me.hp <= 38.0 or from_stun_or_air):
+            if me.can_use_ability("XRAY") and cd["XRAY"] <= 0.0 and (
+                opp.hp <= Fighter.MAX_HP * 0.45 or me.hp <= Fighter.MAX_HP * 0.38 or from_stun_or_air
+            ):
                 candidates.append(("XRAY_FINISHER", ["COMBO_PUNCH", "XRAY"], 1.85))
 
         # Filter out the immediately previous combo route whenever alternatives exist so combos stay fresh!
@@ -609,21 +610,21 @@ class AIFighterController:
         last_off = self.recent_offense[-1] if self.recent_offense else ""
         opts: list[tuple[str, float]] = []
 
-        if self.difficulty != "EASY" and me.meter >= 75.0 and cd["XRAY"] <= 0.0 and dist < 2.15 and not opp.blocking:
+        if self.difficulty != "EASY" and me.can_use_ability("XRAY") and cd["XRAY"] <= 0.0 and dist < 2.15 and not opp.blocking:
             opts.append(("xray", 2.4))
 
-        if self.difficulty != "EASY" and me.meter >= 25.0 and cd["SIGNATURE"] <= 0.0 and last_off != "SIGNATURE":
+        if self.difficulty != "EASY" and me.can_use_ability("SIGNATURE") and cd["SIGNATURE"] <= 0.0 and last_off != "SIGNATURE":
             if not (self._stun_extender_used and me.archetype in ("scorpion", "ermac")):
                 in_sig_range = (1.9 <= dist <= 5.0) if me.archetype in ("scorpion", "ermac", "raiden") else (1.5 <= dist <= 4.4)
                 if in_sig_range or self._prefer_evade_signature:
                     w = 2.2 if self._prefer_evade_signature else 1.45
                     opts.append(("signature", w))
 
-        if self.difficulty != "EASY" and me.meter >= 28.0 and cd["ARCANE"] <= 0.0 and last_off != "ARCANE":
+        if self.difficulty != "EASY" and me.can_use_ability("ARCANE") and cd["ARCANE"] <= 0.0 and last_off != "ARCANE":
             if 1.6 <= dist <= 5.8:
                 opts.append(("arcane", 1.25))
 
-        if me.meter >= 30.0 and cd["SPECIAL"] <= 0.0 and last_off != "SPECIAL":
+        if me.can_use_ability("SPECIAL") and cd["SPECIAL"] <= 0.0 and last_off != "SPECIAL":
             # Don't throw raw high projectiles point-blank where we'll eat an uppercut, or over a crouching opponent!
             if dist >= 2.35 and not opp.crouching and not (self._stun_extender_used and me.archetype == "subzero"):
                 opts.append(("special", 1.15))
@@ -877,7 +878,7 @@ class AIFighterController:
                 cmd["kick"] = True
                 # On Hard, occasionally cancel a connected Roundhouse Kick into Signature/Special!
                 if self.difficulty == "HARD" and not self._stun_extender_used:
-                    if me.meter >= 25.0 and self.move_cooldowns["SIGNATURE"] <= 0.0 and self.rng.random() < 0.40:
+                    if me.can_use_ability("SIGNATURE") and self.move_cooldowns["SIGNATURE"] <= 0.0 and self.rng.random() < 0.40:
                         self._combo_plan = ["SIGNATURE"]
                         self._combo_route_name = "KICK_SIG_CANCEL"
                         self._combo_fed_for_move = None

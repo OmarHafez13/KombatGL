@@ -16,7 +16,7 @@ from OpenGL import GL
 
 from ai_fighter import ACTION_NAMES, HABIT_KEYS, AIFighterController
 from arena import STAGE_ROSTER
-from fighter import NINJA_ROSTER, Fighter
+from fighter import ABILITY_COOLDOWNS, MOVES, NINJA_ROSTER, Fighter
 
 _FONT = {
     "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
@@ -437,21 +437,26 @@ class ArcadeHUD:
         self._draw_meter_bar(margin + 56, meter_y, meter_w, 10.0, p1.meter, p1.armor_color, now, key_hint="T")
         self._draw_meter_bar(width - margin - 56 - meter_w, meter_y, meter_w, 10.0, p2.meter, p2.armor_color, now, key_hint="O" if game_mode == "PVP" else "")
 
-        # Live Top-Right AI Adaptation Read Pill (lets player & observer see Hard AI reading habits live!)
+        # Live Per-Ability Cooldown Chips under each Super Meter ([H] ORB, [E] SIG, [Q] ARC)!
+        cd_y = meter_y + 15.0
+        self._draw_ability_cooldowns(margin + 56, cd_y, p1, align_right=False, key_mode="AI" if game_mode == "SPECTATE" else "P1")
+        self._draw_ability_cooldowns(width - margin - 56, cd_y, p2, align_right=True, key_mode="P2" if game_mode == "PVP" else "AI")
+
+        # Live Top-Right AI Adaptation Read Pill (placed cleanly below P2's cooldown chips!)
         if game_mode in ("AI_HARD", "AI_MEDIUM", "SPECTATE") and ai_ctrl.adaptation_read:
             ad_txt = ai_ctrl.adaptation_read
             ad_w = self.text_width(ad_txt, 1.18) + 20.0
             ad_x = width - margin - ad_w
-            ad_y = meter_y + 16.0
+            ad_y = cd_y + 20.0
             self._rect(ad_x, ad_y, ad_w, 18.0, (0.14, 0.07, 0.16, 0.90))
             self._border(ad_x, ad_y, ad_w, 18.0, 1.2, (1.0, 0.62, 0.22, 0.92))
             self._text(ad_x + 10.0, ad_y + 5.0, ad_txt, 1.18, (1.0, 0.88, 0.36, 1.0), shadow=False)
 
         if p1.combo_count >= 2 and p1.combo_timer > 0.0:
-            self._text(margin + 8, top_y + 68, f"{p1.combo_count} HIT COMBO!", 2.8, (1.0, 0.82, 0.18, 1.0))
+            self._text(margin + 8, top_y + 88, f"{p1.combo_count} HIT COMBO!", 2.8, (1.0, 0.82, 0.18, 1.0))
         if p2.combo_count >= 2 and p2.combo_timer > 0.0:
             txt = f"{p2.combo_count} HIT COMBO!"
-            self._text(width - margin - self.text_width(txt, 2.8) - 8, top_y + 68, txt, 2.8, (0.35, 0.92, 1.0, 1.0))
+            self._text(width - margin - self.text_width(txt, 2.8) - 8, top_y + 88, txt, 2.8, (0.35, 0.92, 1.0, 1.0))
 
         if callout_text and not banner_text:
             self._text_centered(width * 0.5, top_y + 72, callout_text, 3.6, (1.0, 0.84, 0.20, 1.0))
@@ -509,6 +514,41 @@ class ArcadeHUD:
         self._rect(x + w * 0.75, y, 2.0, h, (1.0, 0.85, 0.2, 0.9))
         if meter >= 75.0 and key_hint:
             self._text(x + w + 8, y - 1, f"X-RAY [{key_hint}]!", 1.5, (1.0, 0.88, 0.25, 1.0))
+
+    def _draw_ability_cooldowns(self, anchor_x: float, y: float, f: Fighter, align_right: bool, key_mode: str = "P1"):
+        if key_mode == "P1":
+            chips = (("SPECIAL", "[H] ORB", "ORB"), ("SIGNATURE", "[E] SIG", "SIG"), ("ARCANE", "[Q] ARC", "ARC"))
+        elif key_mode == "P2":
+            chips = (("SPECIAL", "[I] ORB", "ORB"), ("SIGNATURE", "[L] SIG", "SIG"), ("ARCANE", "[Y] ARC", "ARC"))
+        else:
+            chips = (("SPECIAL", "ORB RDY", "ORB"), ("SIGNATURE", "SIG RDY", "SIG"), ("ARCANE", "ARC RDY", "ARC"))
+        chip_w, chip_h, gap = 74.0, 15.0, 6.0
+        total_w = len(chips) * chip_w + (len(chips) - 1) * gap
+        x0 = (anchor_x - total_w) if align_right else anchor_x
+        ac = f.armor_color
+        for idx, (mkey, rdy_lbl, short_lbl) in enumerate(chips):
+            cx = x0 + idx * (chip_w + gap)
+            rem = f.ability_cooldowns.get(mkey, 0.0)
+            max_cd = max(ABILITY_COOLDOWNS.get(mkey, 1.0), 0.1)
+            has_meter = f.meter >= MOVES[mkey].meter_cost
+
+            self._rect(cx, y, chip_w, chip_h, (0.07, 0.08, 0.13, 0.88))
+            if rem > 0.0:
+                prog = max(0.0, min(1.0, 1.0 - rem / max_cd))
+                self._rect(cx + 1, y + 1, (chip_w - 2) * prog, chip_h - 2, (ac[0] * 0.28, ac[1] * 0.28, ac[2] * 0.28, 0.82))
+                self._border(cx, y, chip_w, chip_h, 1.0, (0.36, 0.40, 0.52, 0.85))
+                txt = f"{short_lbl} {rem:.1f}S"
+                t_col = (0.72, 0.76, 0.86, 0.92)
+            elif has_meter:
+                self._rect(cx + 1, y + 1, chip_w - 2, chip_h - 2, (ac[0] * 0.24, ac[1] * 0.24, ac[2] * 0.24, 0.92))
+                self._border(cx, y, chip_w, chip_h, 1.2, (*ac, 0.95))
+                txt = rdy_lbl
+                t_col = (*[min(1.0, c + 0.28) for c in ac], 1.0)
+            else:
+                self._border(cx, y, chip_w, chip_h, 1.0, (0.28, 0.30, 0.40, 0.75))
+                txt = rdy_lbl if key_mode != "AI" else short_lbl
+                t_col = (0.48, 0.52, 0.62, 0.85)
+            self._text_centered(cx + chip_w * 0.5, y + 4.0, txt, 1.02, t_col, shadow=False)
 
     def _draw_ai_brain_panel(self, width: int, height: int, ai: AIFighterController):
         pw, ph = 358.0, 314.0
@@ -809,10 +849,10 @@ class ArcadeHUD:
             ("F  ->  F  ->  F", "3-HIT KOMBO (JAB, CROSS, TORNADO)"),
             ("G  |  S + G",     "ROUNDHOUSE KICK  |  LOW LEG SWEEP"),
             ("R  OR  S + F",    "RISING UPPERCUT (ANTI-AIR / FATALITY)"),
-            ("H  (30 METER)",   "ELEMENTAL PROJECTILE ORB"),
-            ("E  (25 METER)",   "SIGNATURE (SPEAR/SLIDE/FLY/SLAM)"),
-            ("Q  (28 METER)",   "GRAPHICAL ARCANE ART (AOE FINISHER)"),
-            ("T  (75 METER)",   "X-RAY BONE-BREAKER (OR FINISH HIM!)"),
+            ("H  (30M | 3.5S)", "ELEMENTAL PROJECTILE ORB"),
+            ("E  (30M | 5.0S)", "SIGNATURE (SPEAR/SLIDE/FLY/SLAM)"),
+            ("Q  (35M | 7.5S)", "GRAPHICAL ARCANE ART (AOE FINISHER)"),
+            ("T  (75M | 12S)",  "X-RAY BONE-BREAKER (OR FINISH HIM!)"),
         ]
         row_h = min(37.5, (card_h - 86.0) / len(kb_rows))
         for ri, (k_txt, a_txt) in enumerate(kb_rows):

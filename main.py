@@ -803,8 +803,11 @@ def main():
                         loser.hp = 1.0
                         loser.state = "DIZZY"
                         loser.state_time = 0.0
+                        loser.wakeup_invuln_timer = 0.0
                         loser.vx = 0.0
                         winner.meter = 100.0
+                        for ak in winner.ability_cooldowns:
+                            winner.ability_cooldowns[ak] = 0.0
                         sound.play("finish_him")
                     else:
                         if round_timer > 0.0:
@@ -1074,7 +1077,7 @@ def main():
             dof_str = 0.22 if fx.arcane_zones else 0.0
         focal_d = float(glm.length(active_cam_pos - cam_focus))
 
-        low_hp = 1.0 if (not in_menus and min(p1.hp, p2.hp) < 25.0 and round_state == "FIGHT") else 0.0
+        low_hp = 1.0 if (not in_menus and min(p1.hp, p2.hp) < Fighter.MAX_HP * 0.25 and round_state == "FIGHT") else 0.0
         post_shader.use()
         post_shader.set_float("time", now)
         post_shader.set_vec2("texelSize", 1.0 / max(fb_w, 1), 1.0 / max(fb_h, 1))
