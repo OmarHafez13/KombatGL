@@ -280,7 +280,7 @@ def read_p2_human(window) -> dict:
 def main():
     global ui_screen, menu_index, match_over_index, char_slot, p1_char_idx, p2_char_idx, stage_idx
     global has_started_once, game_mode, ui_confirm_pressed, ui_back_pressed, ui_random_map
-    global mouse_clicked, sound, show_ai_brain
+    global mouse_clicked, sound, show_ai_brain, photo_paused
 
     ensure_resources()
     sound = SoundManager(enabled=True)
@@ -358,6 +358,8 @@ def main():
 
     def start_new_match(chosen_mode: str):
         nonlocal round_num, round_timer, round_state, round_state_timer, fatality_scored, xray_timer
+        nonlocal hit_stop, shake_timer, hit_flash, zoom_punch, shock_world, shock_elapsed, callout_text, callout_timer
+        global photo_paused
         apply_roster_preview()
         if chosen_mode.startswith("AI_"):
             ai_p2.set_difficulty(chosen_mode.split("_")[1])
@@ -372,6 +374,15 @@ def main():
         round_state_timer = 0.0
         fatality_scored = False
         xray_timer = 0.0
+        photo_paused = False
+        hit_stop = 0.0
+        shake_timer = 0.0
+        hit_flash = 0.0
+        zoom_punch = 0.0
+        shock_world = None
+        shock_elapsed = -1.0
+        callout_text = ""
+        callout_timer = 0.0
         p1.reset_for_round()
         p2.reset_for_round()
         ai_p2.reset_habits()
@@ -393,6 +404,7 @@ def main():
         has_started_once = True
 
     last_time = glfw.get_time()
+    render_time = last_time
     max_frames = int(os.environ.get("KOMBAT_TEST_FRAMES", "0") or 0)
     frames = 0
 
@@ -929,14 +941,18 @@ def main():
             active_cam_pos = cam_pos + shake_off
             view = glm.lookAt(active_cam_pos, cam_focus + shake_off * 0.5, up_vec)
 
-        if fb_w > 0 and fb_h > 0:
-            fbo.resize(fb_w, fb_h)
+        if fb_w <= 0 or fb_h <= 0:
+            glfw.poll_events()
+            continue
+
+        fbo.resize(fb_w, fb_h)
+        if not photo_paused or in_menus:
+            render_time += raw_dt
         dyn_fov = 45.0 - (zoom_punch * 4.8 if not in_menus else 0.0)
-        proj = glm.perspective(glm.radians(dyn_fov), max(fb_w, 1) / max(fb_h, 1), 0.1, 90.0)
+        proj = glm.perspective(glm.radians(dyn_fov), fb_w / fb_h, 0.1, 90.0)
         finish_him_fx = (round_state == "FINISH_HIM") and not in_menus
         is_xray = (xray_timer > 0.0) and (debug_mode == 0) and not in_menus
         phong_debug = 0 if debug_mode == 6 else debug_mode
-        sim_clock = 0.0 if photo_paused else now
 
         # --- Pass 0: 2048x2048 Directional Light-Space Shadow Map Pass (PCF Soft Shadows) ---
         light_space = arena.get_light_space_matrix()
@@ -944,7 +960,7 @@ def main():
             shadow_fbo.bind_for_writing()
             shadow_shader.use()
             shadow_shader.set_mat4("lightSpaceMatrix", light_space)
-            arena.draw_shadow_casters(shadow_shader, now if not photo_paused else last_time)
+            arena.draw_shadow_casters(shadow_shader, render_time)
             p1.draw_shadow(shadow_shader, assets)
             p2.draw_shadow(shadow_shader, assets)
 
@@ -966,7 +982,7 @@ def main():
         phong.set_bool("enableShadows", gfx_cfg["shadows"] or debug_mode == 5)
         phong.set_bool("enableNormalMaps", gfx_cfg["normals"])
         phong.set_bool("enableIBL", gfx_cfg["reflections"])
-        arena.setup_lights(phong, now, extra_lights=fx.active_point_lights(), finish_him=finish_him_fx)
+        arena.setup_lights(phong, render_time, extra_lights=fx.active_point_lights(), finish_him=finish_him_fx)
 
         # Pass 1A: Stencil-Masked Real-Time Planar Reflections on Wet Bridge Deck (y = 0.0)
         use_planar_refl = (phong_debug == 0) and (not is_xray) and gfx_cfg["reflections"]
@@ -989,7 +1005,7 @@ def main():
             phong.set_vec4("clipPlane", 0.0, 1.0, 0.0, 0.02)
             refl_view = view * glm.scale(glm.mat4(1.0), glm.vec3(1.0, -1.0, 1.0))
             phong.set_mat4("view", refl_view)
-            arena.draw_reflected_props(phong, now)
+            arena.draw_reflected_props(phong, render_time)
             p1.draw(phong, assets, xray_active=False, reflection_pass=True)
             p2.draw(phong, assets, xray_active=False, reflection_pass=True)
             fx.draw(phong, assets)
@@ -1005,7 +1021,7 @@ def main():
         phong.set_mat4("view", view)
         if use_planar_refl:
             arena.draw_bridge_surface(phong, blend_reflection=True)
-        arena.draw(phong, now, skip_top_surface=use_planar_refl)
+        arena.draw(phong, render_time, skip_top_surface=use_planar_refl)
 
         if phong_debug == 0:
             arena.draw_contact_shadows(phong, (p1, p2))
@@ -1024,7 +1040,7 @@ def main():
             phong.set_int("debugMode", phong_debug)
 
         if phong_debug == 0:
-            arena.draw_skybox(sky_shader, view, proj, finish_him=finish_him_fx, time_sec=now)
+            arena.draw_skybox(sky_shader, view, proj, finish_him=finish_him_fx, time_sec=render_time)
 
         # --- Pass 2: FBO Post-Processing (SSAO + Volumetric God Rays + Bloom + Bokeh DoF + ACES) ---
         shock_uv = (0.5, 0.5)
