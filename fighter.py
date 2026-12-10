@@ -153,8 +153,8 @@ MOVES = {
     ),
     "KICK": MoveSpec(
         name="KICK", startup=0.11, active=0.15, recovery=0.21,
-        damage=14.0, chip_damage=2.5, knockback_x=4.6, launch_y=2.4,
-        hit_stun=0.40, hit_level="mid", limb="rear_foot",
+        damage=14.0, chip_damage=2.5, knockback_x=2.3, launch_y=0.0,
+        hit_stun=0.42, hit_level="mid", limb="rear_foot",
         hitbox_radius=0.54, meter_gain=14.0
     ),
     "UPPERCUT": MoveSpec(
@@ -777,6 +777,8 @@ class ArcaneAnomaly:
                         self.target.state = "KNOCKDOWN" if self.target.hp > 0.0 else "KO"
                         self.target.state_time = 0.0
                         self.target.knockdown_ground_time = 0.0
+                        self.target.has_hit_floor = False
+                        self.target.juggle_count = min(2, self.target.juggle_count + 1)
 
 
 class VerletRibbon:
@@ -1335,6 +1337,9 @@ class Fighter:
         self.ability_cooldowns = {k: 0.0 for k in ABILITY_COOLDOWNS}
         self.wakeup_invuln_timer = 0.0
         self.knockdown_ground_time = 0.0
+        self.has_hit_floor = False
+        self.juggle_count = 0
+        self.chain_depth = 0
 
         self.state = "IDLE"
         self.state_time = 0.0
@@ -1425,8 +1430,13 @@ class Fighter:
 
     @property
     def is_invulnerable(self) -> bool:
-        """True while KO'd, knocked down on the floor, or protected by wakeup invulnerability frames."""
-        return self.state in ("KO", "KNOCKDOWN") or self.wakeup_invuln_timer > 0.0
+        """Hittable in mid-air for up to 3 juggle hits; 100% protected once on the floor or waking up!"""
+        if self.state == "KO" or self.wakeup_invuln_timer > 0.0:
+            return True
+        if self.state == "KNOCKDOWN":
+            if self.has_hit_floor or self.on_ground or self.juggle_count >= 3:
+                return True
+        return False
 
     def can_use_ability(self, move_key: str) -> bool:
         """Checks both super meter cost AND per-ability cooldown timer."""
@@ -1474,9 +1484,9 @@ class Fighter:
         ):
             return
 
-        # Fluid Martial-Arts Chain & Special Cancels:
-        # PUNCH / COMBO_PUNCH / KICK -> Normal Chains OR Special / Signature / Arcane / X-Ray Cancels!
-        if self.state == "ATTACK" and self.current_move and self.current_move.name in ("PUNCH", "COMBO_PUNCH", "KICK"):
+        # Fluid Freeform Martial-Arts Mash-Up Chains & Special Cancels:
+        # Mix PUNCH / COMBO_PUNCH / KICK freely up to 3 normal hits, plus Special/Signature/Arcane/X-Ray cancels!
+        if self.state == "ATTACK" and self.current_move and self.current_move.name in ("PUNCH", "COMBO_PUNCH", "KICK", "COMBO_FINISHER"):
             if self.state_time > 0.045:
                 mv_cur = self.current_move.name
                 want_d = bool(cmd.get("down")) and self.on_ground
@@ -1488,16 +1498,16 @@ class Fighter:
                     self.queued_next_move = "SIGNATURE"
                 elif cmd.get("special") and self.can_use_ability("SPECIAL"):
                     self.queued_next_move = "SPECIAL"
-                elif mv_cur in ("PUNCH", "COMBO_PUNCH"):
+                elif mv_cur in ("PUNCH", "COMBO_PUNCH", "KICK") and self.chain_depth < 2:
                     if cmd.get("uppercut") or (want_d and cmd.get("punch")):
                         self.queued_next_move = "UPPERCUT"
                     elif want_d and cmd.get("kick"):
                         self.queued_next_move = "SWEEP"
                     elif cmd.get("kick"):
-                        self.queued_next_move = "KICK" if mv_cur == "PUNCH" else "COMBO_FINISHER"
+                        self.queued_next_move = "KICK" if (mv_cur == "PUNCH" and self.chain_depth == 0) else "COMBO_FINISHER"
                     elif cmd.get("punch"):
                         self.combo_queued = True
-                        self.queued_next_move = "COMBO_PUNCH" if mv_cur == "PUNCH" else "COMBO_FINISHER"
+                        self.queued_next_move = "COMBO_PUNCH" if (mv_cur in ("PUNCH", "KICK") and self.chain_depth == 0) else "COMBO_FINISHER"
             return
 
         if self.state == "ATTACK":
@@ -1566,12 +1576,13 @@ class Fighter:
             self.vx = 0.0
             self.state = "IDLE"
 
-    def _start_move(self, move_key: str, sfx_out: list[str]):
+    def _start_move(self, move_key: str, sfx_out: list[str], is_chain: bool = False):
         mv = MOVES[move_key]
         self.meter = max(0.0, self.meter - mv.meter_cost)
         if move_key in ABILITY_COOLDOWNS:
             self.ability_cooldowns[move_key] = ABILITY_COOLDOWNS[move_key]
         self.wakeup_invuln_timer = 0.0      # Attacking ends wakeup invulnerability fairly
+        self.chain_depth = (self.chain_depth + 1) if is_chain else 0
         self.current_move = mv
         self.state = "ATTACK"
         self.state_time = 0.0
@@ -1676,6 +1687,8 @@ class Fighter:
                 self.state = "KNOCKDOWN" if self.hp > 0.0 else "KO"
                 self.state_time = 0.0
                 self.knockdown_ground_time = 0.0
+                self.has_hit_floor = True
+                self.juggle_count = 3
                 sfx_out.append("hit_heavy")
                 fx.spawn_burst(self.x, 0.2, 0.0, (0.95, 0.18, 0.30), count=24, speed=6.5)
             self._update_joint_matrices()
@@ -1760,20 +1773,21 @@ class Fighter:
 
             next_mv = self.queued_next_move or ("COMBO_PUNCH" if (self.combo_queued and mv.name == "PUNCH") else None)
             is_special_cancel = next_mv in ("SPECIAL", "SIGNATURE", "ARCANE", "XRAY")
-            if mv.name == "KICK" or is_special_cancel:
+            if mv.name == "COMBO_FINISHER" or is_special_cancel:
                 cancel_ready = (next_mv is not None and self.move_has_hit and self.state_time >= mv.startup + mv.active * 0.55)
             else:
                 cancel_ready = (
                     next_mv is not None
                     and (
-                        (self.move_has_hit and self.state_time >= mv.startup + mv.active * 0.55)
-                        or (self.state_time >= mv.total_time * 0.80)
+                        (self.move_has_hit and self.state_time >= mv.startup + mv.active * 0.52)
+                        or (self.state_time >= mv.total_time * 0.78)
                     )
                 )
             if cancel_ready:
-                self._start_move(next_mv, sfx_out)
+                self._start_move(next_mv, sfx_out, is_chain=True)
             elif self.state_time >= mv.total_time:
                 self.current_move = None
+                self.chain_depth = 0
                 self.state = "IDLE" if self.on_ground else "JUMP"
                 self.state_time = 0.0
 
@@ -1786,16 +1800,19 @@ class Fighter:
         elif self.state == "KNOCKDOWN":
             self.vx *= max(0.0, 1.0 - 5.5 * dt)
             if self.on_ground:
+                self.has_hit_floor = True
                 self.knockdown_ground_time += dt
             # Guaranteed crisp wakeup + invulnerability frames so a fallen fighter can NEVER be locked down!
-            if (self.on_ground and self.knockdown_ground_time >= 0.54) or self.state_time >= 1.25:
+            if (self.on_ground and self.knockdown_ground_time >= 0.50) or self.state_time >= 1.25:
                 self.y = PitArena.GROUND_Y
                 self.vy = 0.0
                 self.vx = 0.0
                 self.state = "IDLE"
                 self.state_time = 0.0
                 self.knockdown_ground_time = 0.0
-                self.wakeup_invuln_timer = 0.48
+                self.has_hit_floor = False
+                self.juggle_count = 0
+                self.wakeup_invuln_timer = 0.42
 
         # Gravity, Ground-Slam Bounce & Stage-Specific Hazard Fatalities!
         if self.pit_falling:
@@ -1834,7 +1851,9 @@ class Fighter:
                 if self.y <= PitArena.GROUND_Y:
                     impact_vy = self.vy
                     self.y = PitArena.GROUND_Y
-                    # Heavy knockdown / telekinetic slam bounces once off the stone bridge!
+                    # Heavy knockdown / telekinetic slam bounces once off the stone bridge (immediately floor-protected)!
+                    if self.state in ("KNOCKDOWN", "KO"):
+                        self.has_hit_floor = True
                     if self.state in ("KNOCKDOWN", "KO") and impact_vy < -6.5 and not self.bounced_on_deck:
                         self.bounced_on_deck = True
                         self.vy = abs(impact_vy) * 0.34
@@ -2808,8 +2827,18 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
         return
 
     is_jump_in_strike = (not attacker.on_ground) and mv.name in ("KICK", "PUNCH") and defender.on_ground
+    was_air_juggle = (defender.state == "KNOCKDOWN" and not defender.on_ground)
     defender.current_move = None
-    if is_jump_in_strike:
+    if was_air_juggle:
+        # Mid-Air Juggle Hit! Pop gently on juggles 1-2, then hard floor knockdown on juggle hit 3!
+        defender.juggle_count += 1
+        defender.vx = attacker.facing * min(mv.knockback_x, 2.4)
+        defender.vy = max(mv.launch_y * 0.65, 5.2) if defender.juggle_count < 3 else -2.0
+        defender.state = "KNOCKDOWN"
+        defender.state_time = 0.0
+        defender.knockdown_ground_time = 0.0
+        defender.has_hit_floor = False
+    elif is_jump_in_strike:
         # Classic MK Jump-In Hit Stagger: keeps defender grounded in front for a seamless ground combo link!
         defender.vx = attacker.facing * 1.05
         defender.state = "HIT_STUN"
@@ -2823,6 +2852,9 @@ def _apply_hit(attacker: Fighter, defender: Fighter, mv: MoveSpec,
             defender.state = "KNOCKDOWN" if mv.name in ("UPPERCUT", "SWEEP", "XRAY", "SIGNATURE", "COMBO_FINISHER") else "HIT_STUN"
             if defender.state == "KNOCKDOWN":
                 defender.knockdown_ground_time = 0.0
+                # Low SWEEP trips straight onto the floor (no floor-spam!); launchers allow mid-air juggles!
+                defender.has_hit_floor = (mv.name == "SWEEP")
+                defender.juggle_count = 3 if mv.name == "SWEEP" else 0
         else:
             defender.state = "HIT_STUN"
         defender.state_time = 0.0
